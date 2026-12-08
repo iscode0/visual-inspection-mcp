@@ -10,8 +10,8 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "The visual-inspection-mcp contributors" }]
-# Tested on Python 3.13 only. The code is written against 3.11, but nothing older than 3.13 was run.
-requires-python = ">=3.13"
+# The whole test suite, the tests that open windows included, passes on 3.11, 3.12 and 3.13.
+requires-python = ">=3.11"
 keywords = ["mcp", "model-context-protocol", "screenshot", "screen-recording", "ui-testing", "agents"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -22,6 +22,8 @@ classifiers = [
     "Operating System :: Microsoft :: Windows :: Windows 10",
     "Operating System :: Microsoft :: Windows :: Windows 11",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Multimedia :: Graphics :: Capture :: Screen Capture",
     "Topic :: Multimedia :: Video :: Capture",
@@ -31,7 +33,9 @@ classifiers = [
 # Only the versions in brackets were run.
 dependencies = [
     "numpy>=2.0,<3",                    # [2.5.5]
-    "opencv-python-headless>=4.9,<6",   # [5.1.0.95] headless: no GUI is used, and it leaves out Qt
+    # The standard build: windows-capture (the "capture" extra) requires opencv-python, and two OpenCV
+    # builds cannot be installed side by side (both unpack into the same cv2 folder).
+    "opencv-python>=4.9,<6",            # [5.1.0.95]
     "mcp>=2.0,<3",                      # [2.3.0] the MCP Python SDK
     "anyio>=4,<5",                      # [4.16.0] already required by mcp; imported directly
 ]

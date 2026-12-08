@@ -11,3 +11,9 @@ First public release.
 - Optional pieces (`windows-capture`, `comtypes`, `pywin32`, FFmpeg, a Chromium-family browser) are found when used, and `status.features` reports them.
 - Shell hooks, HTTP hooks and file paths outside the allowed folders are off by default.
 - A rolling log with error ids, and a redacted export for bug reports.
+
+Changed before the release:
+
+- **Python 3.11, 3.12 and 3.13** are supported; the whole test suite, the tests that open windows included, passes on each. The package asked for 3.13 before.
+- **OpenCV is the standard `opencv-python` build**, not `opencv-python-headless`. `windows-capture` (the `capture` extra) requires `opencv-python`, and two OpenCV builds installed together overwrite each other's `cv2` folder. An install with the extras now has one OpenCV and a clean `pip check`.
+- **`launch` finds a window that first appears minimized.** `launch` starts every program minimized and inactive. A program that honours that showed a minimized window, a title bar about 40 px high, which was skipped as too small to be the program's window, and the launch ended with "no window appeared". It happened when a launcher handed the request on to the real program it starts as a child, as the `python.exe` of some virtual environments does (seen with a uv-managed CPython 3.12). A new window is now judged by the size it has when restored. The text console of a command-line launcher is never taken for the program's window.

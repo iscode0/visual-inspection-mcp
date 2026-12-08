@@ -221,11 +221,19 @@ def _new_window(proc, before: set[int], title: str | None, timeout_s: float) -> 
     reported after HANDOVER_WAIT_S with the windows that appeared meanwhile, instead of waiting out the
     timeout. Such a window is not adopted: nothing proves this launch opened it, and close would have to
     close a window of a program the user was already running.
+
+    The program is started minimized and inactive, and one that honours that (directly, or because its
+    launcher passes the request on to the real program it starts as a child) shows its window minimized.
+    A minimized window's frame is a title bar, so a window is judged by the size it has when restored.
+    The text console the system opens for a command-line program is not adopted: it is the console
+    host's window, and the launcher of many programs (a virtual environment's python.exe, a .cmd
+    wrapper) has one beside the real window.
     """
     t0 = time.monotonic()
     t_end = t0 + timeout_s
     gone_at = None
     seen: dict[int, str] = {}
+    console = False
     while True:
         now = time.monotonic()
         if now >= t_end:
@@ -237,12 +245,15 @@ def _new_window(proc, before: set[int], title: str | None, timeout_s: float) -> 
         tree = plat.process_tree(proc.pid) if fresh or exited else set()
         for h in fresh:
             text = plat.window_title(h)
-            x, y, w, hh = plat.frame_rect(h)
+            w, hh = plat.restored_size(h)
             if w < 80 or hh < 60:
                 continue
             if plat.window_pid(h) not in tree:
                 if text:
                     seen[int(h)] = text
+                continue
+            if plat.is_console_window(h):
+                console = True
                 continue
             if title and title.lower() not in text.lower():
                 continue
@@ -263,7 +274,9 @@ def _new_window(proc, before: set[int], title: str | None, timeout_s: float) -> 
             gone_at = None
         time.sleep(0.01 if now - t0 < 3 else 0.03)
     raise ClipError(f"no window appeared within {timeout_s:g} s of starting the program"
-                    + (f" (waiting for a title containing {title!r})" if title else ""))
+                    + (f" (waiting for a title containing {title!r})" if title else "")
+                    + (". Only its text console appeared, which is not a window of the program itself"
+                       if console else ""))
 
 
 def launch(spec: dict, registry: dict) -> dict:

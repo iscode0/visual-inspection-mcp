@@ -20,7 +20,7 @@ An agent that changes a user interface usually can't see the result. With this s
 ## Requirements
 
 - **Windows 10 (version 1903 or later) or Windows 11.** See [Platform support](#platform-support).
-- **Python 3.13.** The code is written against 3.11, but only 3.13 was tested, so the package asks for 3.13.
+- **Python 3.11 or later.** Tested on 3.11, 3.12 and 3.13.
 - **An MCP client** that runs stdio servers.
 
 ## Install
@@ -36,7 +36,7 @@ python -m venv .venv
 
 ### Core packages
 
-Installed every time: `numpy`, `opencv-python-headless`, and `mcp` (the MCP Python SDK).
+Installed every time: `numpy`, `opencv-python`, and `mcp` (the MCP Python SDK).
 
 ### Optional Python packages
 
@@ -335,4 +335,4 @@ On another system the server still starts. `status.features.platform` says the s
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The dependencies keep their own licences: `numpy` (BSD-3-Clause), `opencv-python-headless` (Apache-2.0; its wheels bundle FFmpeg libraries under the LGPL), `mcp`, `windows-capture` and `comtypes` (MIT), `pywin32` (PSF).
+MIT, see [LICENSE](LICENSE). The dependencies keep their own licences: `numpy` (BSD-3-Clause), `opencv-python` (Apache-2.0; its wheels bundle FFmpeg libraries under the LGPL), `mcp`, `windows-capture` and `comtypes` (MIT), `pywin32` (PSF).

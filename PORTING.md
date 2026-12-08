@@ -45,7 +45,7 @@ Recording needs only step 1 plus FFmpeg. Also implement:
 | Method | What it does | Pointers |
 |---|---|---|
 | `start_unfocused` | Start a program whose window must not take the focus | macOS: `open -g`, or `NSWorkspace` with `activates = false`. Linux: no standard way; start it and hand the focus back |
-| `all_windows`, `new_windows` | Tell which window a launch created | Compare window lists before and after |
+| `all_windows`, `new_windows`, `restored_size`, `is_console_window` | Tell which window a launch created. A program started minimized shows a minimized window, so its size is read as restored (the default returns the frame size); the system's text console of a command-line program is not adopted (the default says no window is one) | Compare window lists before and after |
 | `move_window`, `show_no_focus`, `restore_no_focus`, `send_to_back`, `park_offscreen`, `unpark` | Place a window without activating it | macOS: the AX API (`AXPosition`, `AXSize`). X11: `_NET_MOVERESIZE_WINDOW`, `_NET_RESTACK_WINDOW` |
 | `lock_focus`, `unlock_focus`, `give_focus_back` | Keep the user's window in front while something launches | May be no-ops that return `False` where the system has no such thing |
 | `process_tree`, `process_name`, `process_started`, `kill`, `pid_alive`, `close_windows_of` | Close what a launch started, and only that | `psutil` covers all of it portably; `pid_alive` already has a POSIX default |

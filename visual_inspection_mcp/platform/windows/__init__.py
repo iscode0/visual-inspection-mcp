@@ -40,6 +40,12 @@ class WindowsPlatform(Platform):
     def window_class(self, window):
         return windows.window_class(window)
 
+    def restored_size(self, window):
+        return windows.restored_size(window)
+
+    def is_console_window(self, window):
+        return windows.window_class(window) in windows.CONSOLE_CLASSES
+
     def window_pid(self, window):
         return windows.window_pid(window)
 

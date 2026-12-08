@@ -244,6 +244,27 @@ def frame_rect(hwnd) -> tuple[int, int, int, int]:
     return r.left, r.top, r.right - r.left, r.bottom - r.top
 
 
+class _WINDOWPLACEMENT(ctypes.Structure):
+    _fields_ = [("length", wt.UINT), ("flags", wt.UINT), ("showCmd", wt.UINT), ("ptMinPosition", wt.POINT),
+                ("ptMaxPosition", wt.POINT), ("rcNormalPosition", wt.RECT)]
+
+
+user32.GetWindowPlacement.argtypes = [wt.HWND, ctypes.POINTER(_WINDOWPLACEMENT)]
+CONSOLE_CLASSES = {"ConsoleWindowClass", "PseudoConsoleWindow"}       # the console host's window, not the program's
+
+
+def restored_size(hwnd) -> tuple[int, int]:
+    """(w, h) of the window when it is not minimized. A minimized window's frame is only its title bar
+    (about 160 x 28 px, parked at -32000), which says nothing about the window it will be restored to."""
+    if user32.IsIconic(hwnd):
+        p = _WINDOWPLACEMENT()
+        p.length = ctypes.sizeof(p)
+        if user32.GetWindowPlacement(hwnd, ctypes.byref(p)):
+            r = p.rcNormalPosition
+            return r.right - r.left, r.bottom - r.top
+    return tuple(frame_rect(hwnd)[2:])
+
+
 def client_rect_in_frame(hwnd) -> list[float]:
     """Client area as [x, y, w, h] fractions of the visible window frame."""
     fx, fy, fw, fh = frame_rect(hwnd)

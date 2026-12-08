@@ -125,6 +125,17 @@ class Platform:
         """The visible window frame, as captured (title bar and border included, no invisible border)."""
         raise self._no()
 
+    def restored_size(self, window: int) -> tuple[int, int]:
+        """(w, h) of the frame the window has when it is not minimized. A minimized window's ``frame_rect``
+        may be only a title bar or nothing at all; a launch judges a new window by this instead. A system
+        whose minimized windows keep their frame can leave this as it is."""
+        return tuple(self.frame_rect(window)[2:])
+
+    def is_console_window(self, window: int) -> bool:
+        """Whether the window is the text console the system opens for a command-line program, rather
+        than a window the program made (a launch does not adopt it). False where there is no such thing."""
+        return False
+
     def client_screen_rect(self, window: int) -> tuple[int, int, int, int]:
         """The window's content area (inside title bar and border)."""
         raise self._no()
