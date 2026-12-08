@@ -68,8 +68,8 @@ def process_name(pid: int) -> str:
         kernel32.CloseHandle(h)
 
 
-def process_tree(pid: int) -> set[int]:
-    """pid and all its descendants."""
+def _children() -> dict[int, list[int]]:
+    """{parent id: [process ids]} as the system records them now."""
     snap = kernel32.CreateToolhelp32Snapshot(0x2, 0)
     kids: dict[int, list[int]] = {}
     e = _PROCESSENTRY32W()
@@ -81,12 +81,30 @@ def process_tree(pid: int) -> set[int]:
             ok = kernel32.Process32NextW(snap, ctypes.byref(e))
     finally:
         kernel32.CloseHandle(snap)
+    return kids
+
+
+def process_tree(pid: int) -> set[int]:
+    """pid and all its descendants.
+
+    Windows reuses process ids. A process whose parent has exited still records that parent's id, and a
+    new process can be given the same id: the old process then looks like its child. A real child is never
+    older than its parent, so one that is older is left out. This set decides which windows are asked to
+    close and which processes are ended, so a stranger must not get into it.
+    """
+    kids = _children()
     out, todo = {pid}, [pid]
     while todo:
-        for k in kids.get(todo.pop(), []):
-            if k not in out:
-                out.add(k)
-                todo.append(k)
+        parent = todo.pop()
+        born = process_started(parent)
+        for k in kids.get(parent, []):
+            if k in out:
+                continue
+            started = process_started(k)
+            if born is not None and started is not None and started < born:
+                continue                    # older than its "parent": the id was reused
+            out.add(k)
+            todo.append(k)
     return out
 
 
