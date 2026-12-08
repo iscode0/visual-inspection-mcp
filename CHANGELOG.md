@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The intended install is now named: `pip install ".[recommended]"` (`[all]` still works). The README, `status` and the server instructions call the extra packages and programs "recommended" rather than "optional".
+- README: a clearer opening, badges and a use-cases list.
+
 ## 0.1.0
 
 First public release.

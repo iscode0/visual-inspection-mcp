@@ -261,7 +261,7 @@ _t("security", "What a client can do through this server, what is off by default
    related=["status", "hooks", "pins.save", "launch"])
 
 _t("troubleshooting", "When a result looks wrong or a call fails: what to check first",
-   """Start with status: features says which optional pieces are missing (FFmpeg, the capture backend,
+   """Start with status: features says which recommended pieces are missing (FFmpeg, the capture backend,
    a browser, UI Automation) and how to install each, and log.recent lists the last errors with their
    error_id. Then: (1) Low frame rate. Frames arrive only when the window redraws, so judge a
    recording by capture_health.fps_active and idle_share, not frames / duration. (2) A covered Chromium
@@ -478,7 +478,7 @@ _t("manage.keep", "Stop a capture from expiring, or change how long it lives aft
    mistakes=["Keeping everything fills the disk: release kept captures when done."],
    related=["manage.release", "status"])
 
-_t("status", "What is running and stored, which optional pieces are installed, the settings in force, recent errors, and the redacted log export",
+_t("status", "What is running and stored, which recommended pieces are installed, the settings in force, recent errors, and the redacted log export",
    options=[
        ("errors", "how many recent errors and warnings to list (default 5)."),
        ("since", "only later ones: seconds ago, an ISO time or HH:MM:SS."),

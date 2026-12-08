@@ -1,6 +1,6 @@
 """The Windows backend: the ``Platform`` interface on Win32, Windows Graphics Capture, UI Automation and WMI.
 
-Needs Windows 10 1903 or later for capture. The optional packages (``windows-capture``, ``comtypes``,
+Needs Windows 10 1903 or later for capture. The recommended packages (``windows-capture``, ``comtypes``,
 ``pywin32``) are imported when the feature that uses them is called; ``features`` says which are there.
 """
 from __future__ import annotations

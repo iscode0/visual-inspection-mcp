@@ -1,6 +1,11 @@
 # visual-inspection-mcp
 
-An MCP server that lets AI agents see and measure what application windows show, as stills and video.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
+![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-lightgrey.svg)
+![MCP server](https://img.shields.io/badge/MCP-server-green.svg)
+
+**An MCP server that gives AI coding agents eyes on your app: screenshots, screen recording, and measured visual checks of any application window.** It works with Claude Code, Cursor, and any other MCP client, and runs entirely on your machine.
 
 An agent that changes a user interface usually can't see the result. With this server it can take a screenshot of one window, measure colours, sizes, gaps and alignment in it, record the window, and find out when something happened in the recording and how it moved. There is no AI model inside: results are measurements, plus small pictures the agent reads itself. Everything runs on your computer and nothing is uploaded.
 
@@ -17,6 +22,14 @@ An agent that changes a user interface usually can't see the result. With this s
 - **Polite launching:** `launch` opens a URL, a file or a program on a monitor you aren't using, without taking the focus, and `manage` closes it again.
 - **Places you can name:** pins, regions and a 3×3 drill-down grid, each convertible to screen coordinates for a clicking tool.
 
+## Use cases
+
+- **UI and front-end work:** check alignment, spacing, colour and contrast after a change, or compare a page with its mockup.
+- **Animation and game feel:** measure timing, overshoot, stutter and hitches frame by frame.
+- **Visual regression checks:** compare before and after screenshots or recordings of the same window.
+- **3D and art assets:** contact sheets of several views, zooms on seams and z-fighting, and lighting-safe colour checks.
+- **Computer use:** numbered layout maps, pins and a drill-down grid that convert to screen coordinates for clicking.
+
 ## Requirements
 
 - **Windows 10 (version 1903 or later) or Windows 11.** See [Platform support](#platform-support).
@@ -31,16 +44,18 @@ Clone the repository, then install it into a virtual environment:
 git clone https://github.com/iscode0/visual-inspection-mcp.git
 cd visual-inspection-mcp
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install ".[all]"
+.venv\Scripts\python.exe -m pip install ".[recommended]"
 ```
 
-`.[all]` installs the core and every optional Python package. `pip install .` installs the core alone.
+**`.[recommended]` is the intended install:** the core plus the recommended packages below. Add FFmpeg and a Chromium-family browser (see [System dependencies](#system-dependencies)) for the full feature set. `pip install .` gives a minimal core that falls back where it has to. (`.[all]` is another name for `.[recommended]`.)
 
 ### Core packages
 
 Installed every time: `numpy`, `opencv-python`, and `mcp` (the MCP Python SDK).
 
-### Optional Python packages
+### Recommended Python packages
+
+Installed by `.[recommended]`. Each one still has a fallback if you leave it out:
 
 | Extra | Package | Used for | Without it |
 |---|---|---|---|
@@ -52,7 +67,7 @@ Install one with `pip install ".[capture]"`, or several with `".[capture,uia]"`.
 
 ### System dependencies
 
-These are separate programs. pip does not install them, and this project does not bundle them.
+Both are recommended. They are separate programs: pip does not install them, and this project does not bundle them.
 
 | Program | Used for | Without it |
 |---|---|---|
@@ -61,7 +76,7 @@ These are separate programs. pip does not install them, and this project does no
 
 FFmpeg builds that include `libx264` are GPL. The server only runs FFmpeg as a separate program. A build without `libx264` records lossless FFV1, which makes larger files.
 
-Each optional piece is looked for when a tool needs it. A missing one gives an error that names it and says how to install it, and `status` lists every piece under `features`.
+Each recommended piece is looked for when a tool needs it. A missing one gives an error that names it and says how to install it, and `status` lists every piece under `features`.
 
 ## Register it with an MCP client
 
@@ -101,7 +116,7 @@ The `env` block is optional. File paths a client passes must be inside the folde
 | `list_windows` | Lists the windows that can be captured. Can restore one or send it behind the others without activating it |
 | `launch` | Opens a URL, a file or a program in a window, out of the way and without taking the focus |
 | `manage` | Closes what `launch` opened, deletes stored captures, or keeps them longer |
-| `status` | What is running and stored, which optional pieces are installed, the settings in force, recent errors, and the redacted log export |
+| `status` | What is running and stored, which recommended pieces are installed, the settings in force, recent errors, and the redacted log export |
 | `screenshot` | Captures a window, opens an image file or takes a video frame, whole or cropped |
 | `inspect_layout` | Splits a window into numbered regions, or lists page elements and desktop controls with their boxes |
 | `pins` | Named pins and regions, a working scope, the 3×3 grid, and screen coordinates |

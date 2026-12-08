@@ -1,4 +1,4 @@
-"""What works here: each optional piece, found or missing, with the reason and the fix.
+"""What works here: each recommended piece, found or missing, with the reason and the fix.
 
 The core (numpy, OpenCV, the MCP SDK) is always there. Everything else is a separate install that is
 looked for when it is used: FFmpeg and ffprobe, a capture backend, a Chromium-family browser, UI

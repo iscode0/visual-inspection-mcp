@@ -58,7 +58,7 @@ Automatic results are best-effort: boxes and verdicts found from pixels or from 
 detect, trim, seams, flicker, colour keys, change waits) carry `source` and a `verify` hint. If one looks
 off, use a manual method (pins, an explicit region, a grid path, app-structure sources) or look at the
 picture.
-Optional pieces are separate installs, found when used: status.features says which are there (FFmpeg, the
+Recommended pieces are separate installs (the intended setup is the [recommended] extra plus FFmpeg and a Chromium browser), found when used: status.features says which are there (FFmpeg, the
 capture backend, a browser, UI Automation) and how to install a missing one; a tool that needs one says so.
 The server's owner can switch capabilities off (shell and HTTP hooks and file paths outside its folders
 are off by default); a refused call says which setting applies, and status.policy lists them.
@@ -316,7 +316,7 @@ async def status(errors: int = 5, since: str = "", export: str = "") -> dict:
     """What is running and stored, what is installed, and the log.
 
     Returns recordings, launches, captures (with time left), defaults and limits, monitors,
-    features (each optional piece, available or missing, with the reason and how to install it: FFmpeg,
+    features (each recommended piece, available or missing, with the reason and how to install it: FFmpeg,
       ffprobe, the capture backend and what a fallback loses, the browser, UI Automation),
     tokens (how picture costs are estimated), folders (where captures, profiles and logs are kept),
     policy (capabilities the server's owner switched on or off, and the folders file paths may be in),

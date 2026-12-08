@@ -302,5 +302,5 @@ class Platform:
     # ------------------------------------------------------------------ what works here
 
     def features(self) -> dict:
-        """The optional pieces this backend can use: {key: {available, reason?, install?, ...}}."""
+        """The recommended pieces this backend can use: {key: {available, reason?, install?, ...}}."""
         return {"platform": {"available": False, "reason": NOT_SUPPORTED.format(system=sys.platform)}}
