@@ -25,9 +25,11 @@ An agent that changes a user interface usually can't see the result. With this s
 
 ## Install
 
-Clone or download this repository, then install it into a virtual environment:
+Clone the repository, then install it into a virtual environment:
 
 ```powershell
+git clone https://github.com/iscode0/visual-inspection-mcp.git
+cd visual-inspection-mcp
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install ".[all]"
 ```
