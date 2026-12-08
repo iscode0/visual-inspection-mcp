@@ -215,12 +215,12 @@ The demo page opens a drawer on a spring of 2.2 Hz with a damping ratio of 0.25.
 {
   "verdict": "tracked",
   "spring": {
-    "natural_frequency_hz": 2.202,
+    "natural_frequency_hz": 2.2,
     "damping_ratio": 0.25,
     "regime": "under-damped",
     "overshoots": 3,
-    "settle_time_ms": 1170.9,
-    "residual_rms_px": 0.035,
+    "settle_time_ms": 1341.7,
+    "residual_rms_px": 0.043,
     "fit_quality": "good"
   }
 }
