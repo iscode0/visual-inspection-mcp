@@ -16,6 +16,7 @@ import urllib.request
 
 from . import camera, policy, stills, validate
 from .clips import ClipError
+from .errors import UsageError
 from .ffmpeg import NO_WINDOW
 
 _PLACE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\}")
@@ -62,7 +63,7 @@ class ShellHook(Hook):
     def __init__(self, spec: dict):
         policy.require("shell_hooks")
         if not isinstance(spec.get("command"), str) or not spec["command"].strip():
-            raise ClipError('a shell hook needs "command" (a string)')
+            raise UsageError.about("hooks", 'a shell hook needs "command" (a string)')
         self.command, self.cwd = spec["command"], spec.get("cwd")
         self.timeout = validate.number(spec.get("timeout_s"), "timeout_s", 0.1, 600, default=30.0)
 
@@ -108,7 +109,7 @@ def _http_url(url) -> str:
     """Only http and https: the standard opener would also read file: and ftp: addresses."""
     scheme = urllib.parse.urlsplit(str(url)).scheme.lower()
     if scheme not in ("http", "https"):
-        raise ClipError(f"an http hook's url must start with http:// or https://, not {str(url)[:80]!r}")
+        raise UsageError.about("hooks", f"an http hook's url must start with http:// or https://, not {str(url)[:80]!r}")
     return str(url)
 
 
@@ -134,7 +135,7 @@ class HttpHook(Hook):
     def __init__(self, spec: dict):
         policy.require("http_hooks")
         if not isinstance(spec.get("url"), str):
-            raise ClipError('an http hook needs "url" (http:// or https://)')
+            raise UsageError.about("hooks", 'an http hook needs "url" (http:// or https://)')
         self.url, self.body = spec["url"], spec.get("body")
         if not self.url.lstrip().startswith("{"):       # a scheme that comes from a step's field is checked when filled
             _http_url(self.url)
@@ -170,7 +171,7 @@ class JsHook(Hook):
         policy.require("js")
         self.expression = spec.get("expression") or spec.get("set")
         if not self.expression or not isinstance(self.expression, str):
-            raise ClipError('a js hook needs "expression", e.g. "showState({json})"')
+            raise UsageError.about("hooks", 'a js hook needs "expression", e.g. "showState({json})"')
         self.timeout = validate.number(spec.get("timeout_s"), "timeout_s", 0.1, 600, default=15.0)
         self.frame_callback = bool(spec.get("frame_callback", True))
         self.confirmed = self.frame_callback
@@ -236,14 +237,14 @@ def make_hook(ctx, hwnd: int, hook: dict | None, adapter) -> Hook:
         spec = {"type": adapter} if isinstance(adapter, str) else dict(adapter)
         kind = str(spec.get("type", "browser")).lower()
         if kind not in ADAPTERS:
-            raise ClipError(f'no camera adapter {kind!r}: the camera helper only drives a browser page ("browser"). '
+            raise UsageError.about("hooks", f'no camera adapter {kind!r}: the camera helper only drives a browser page ("browser"). '
                             "For any other app, move the camera with your own tools and take each view with "
                             "screenshot_sequence, or pass a hook that does it")
         return ADAPTERS[kind](ctx, hwnd, spec)
     if not hook:
         return Hook()
     if not isinstance(hook, dict):
-        raise ClipError(_ACTION)
+        raise UsageError.about("hooks", _ACTION)
     kind = str(hook.get("type", "")).lower()
     if kind == "shell":
         return ShellHook(hook)
@@ -253,7 +254,7 @@ def make_hook(ctx, hwnd: int, hook: dict | None, adapter) -> Hook:
         return JsHook(ctx, hwnd, hook)
     if kind == "viewport":
         return ViewportHook(ctx, hwnd, hook)
-    raise ClipError(_ACTION)
+    raise UsageError.about("hooks", _ACTION)
 
 
 _ACTION = ('an action is {"type": "shell", "command"} | {"type": "http", "url"} | {"type": "js", "expression"} | '
@@ -273,10 +274,10 @@ def check_actions(spec: dict) -> None:
         if a in (None, {}, ""):
             continue
         if not isinstance(a, dict):
-            raise ClipError(_ACTION)
+            raise UsageError.about("hooks", _ACTION)
         kind = str(a.get("type", "")).lower()
         if kind not in ("shell", "http", "js", "viewport"):
-            raise ClipError(_ACTION)
+            raise UsageError.about("hooks", _ACTION)
         if kind in _NEEDS:
             policy.require(_NEEDS[kind])
         if kind == "http" and not str(a.get("url") or "").lstrip().startswith("{"):

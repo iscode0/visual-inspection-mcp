@@ -27,6 +27,7 @@ import numpy as np
 
 from . import camera, capture, config, hooks, imaging, stills, validate
 from .clips import ClipError, DEFAULT_TTL_S, iso
+from .errors import UsageError
 from .platform import plat
 
 MAX_WAIT_MS = 10_000.0       # a fixed wait ({"ms"}) and settle_ms
@@ -53,7 +54,7 @@ def _defaults(spec: dict) -> dict:
             cap.setdefault(k, spec[k])
     bad = [k for k in cap if k not in AIM_KEYS]
     if bad:
-        raise ClipError(f"capture takes {list(AIM_KEYS)}; unknown: {bad}")
+        raise UsageError(f"capture takes {list(AIM_KEYS)}; unknown: {bad}")
     return {"capture": cap, "wait": spec.get("wait"), "scale": spec.get("scale") or None,
             "max_side": spec.get("max_side") or None,
             "settle_ms": validate.number(spec.get("settle_ms"), "settle_ms", 0, MAX_WAIT_MS, default=80.0),
@@ -80,7 +81,7 @@ def _wait(w, acted: bool, d: dict) -> dict:
             if w.get(k) is not None:
                 out[k] = validate.number(w[k], "wait." + k, 0, most)
     else:
-        raise ClipError('wait is "change", {"ms": N} or "none" (or {"change": "window" | "region", "timeout_ms", '
+        raise UsageError('wait is "change", {"ms": N} or "none" (or {"change": "window" | "region", "timeout_ms", '
                         '"settle_ms"})')
     return out
 
@@ -166,14 +167,14 @@ def _steps(spec: dict, hook: hooks.Hook, aspect: float) -> tuple[list[dict], dic
     else:
         cam = camera.spec_of(spec)
         if cam is None:
-            raise ClipError('give "steps": [{"label", "action"?, "wait"?, "capture"?, "scale"?}, ...] (or "camera" for the '
+            raise UsageError('give "steps": [{"label", "action"?, "wait"?, "capture"?, "scale"?}, ...] (or "camera" for the '
                             "camera helper's view sets)")
         fr = dict(cam.get("framing") or {})
         b = fr.get("bounds")
         if b in (None, "auto"):
             b = hook.bounds()
             if b is None:
-                raise ClipError('the camera helper needs the bounding box of what it frames: give framing.bounds '
+                raise UsageError('the camera helper needs the bounding box of what it frames: give framing.bounds '
                                 '{"min", "max"}, or let the browser adapter ask the page')
         framing = {"bounds": {k: b[k] for k in ("min", "max", "center", "radius") if k in b},
                    "fov_deg": float(fr.get("fov_deg", 35.0)), "margin": float(fr.get("margin", 1.1)),
@@ -188,7 +189,7 @@ def _steps(spec: dict, hook: hooks.Hook, aspect: float) -> tuple[list[dict], dic
             v = p.get("viewport")
             p["label"] = str(p.get("name") or (v if isinstance(v, str) else None) or f"step_{k}")
     if not 1 <= len(steps) <= MAX_STEPS:
-        raise ClipError(f"a sequence takes 1 to {MAX_STEPS} steps")
+        raise UsageError(f"a sequence takes 1 to {MAX_STEPS} steps")
     return steps, framing
 
 
@@ -199,7 +200,7 @@ def capture_sequence(ctx, spec: dict) -> dict:
     if mode == "timed":
         return _timed(ctx, spec)
     if mode != "lockstep":
-        raise ClipError('mode is "lockstep" (for each step: act, wait for its frame, capture) or "timed" (record, then '
+        raise UsageError('mode is "lockstep" (for each step: act, wait for its frame, capture) or "timed" (record, then '
                         "pull frames at given times)")
     hooks.check_actions(spec)                           # before a window is touched or a hook is made
     d = _defaults(spec)
@@ -479,11 +480,11 @@ def sequence_start(ctx, target: dict, defaults: dict | None = None, first_shot: 
         first_shot = {"label": first_shot} if isinstance(first_shot, str) else dict(first_shot)
         bad = [k for k in first_shot if k not in ("label", "wait", "capture", "scale", "max_side")]
         if bad:
-            raise ClipError(f"first_shot takes label, wait, capture, scale, max_side; unknown: {bad}")
+            raise UsageError(f"first_shot takes label, wait, capture, scale, max_side; unknown: {bad}")
     spec = dict(defaults or {})
     bad = [k for k in spec if k not in ("wait", "capture", "scale", "max_side", "settle_ms", "timeout_ms", "keep", "ttl_s")]
     if bad:
-        raise ClipError(f"defaults takes wait, capture, scale, max_side, settle_ms, timeout_ms, keep, ttl_s; unknown: {bad}")
+        raise UsageError(f"defaults takes wait, capture, scale, max_side, settle_ms, timeout_ms, keep, ttl_s; unknown: {bad}")
     hwnd = ctx.resolve(target)
     d = _defaults(spec)
     _wait(None, True, d)                          # refuse a bad default before anything is stored
@@ -545,7 +546,7 @@ def sequence_shot(ctx, sequence_id: str, label: str = "", wait=None, capture_: d
         if capture_:
             bad = [a for a in capture_ if a not in AIM_KEYS]
             if bad:
-                raise ClipError(f"capture takes {list(AIM_KEYS)}; unknown: {bad}")
+                raise UsageError(f"capture takes {list(AIM_KEYS)}; unknown: {bad}")
             step["capture"] = capture_
         w = _wait(step.get("wait"), True, d)                  # a bad wait is refused before anything is captured
         stills.core.asked_scale(1, 1, scale or d.get("scale"), max_side or d.get("max_side"))
@@ -663,10 +664,10 @@ def _timed(ctx, spec: dict) -> dict:
     times: list[tuple[str, float, float | None]] = []
     if ang:
         if not isinstance(ang, dict):
-            raise ClipError('angles is {"rate_deg_s", "start_deg", "at_deg": [...] | "turntable": N}')
+            raise UsageError('angles is {"rate_deg_s", "start_deg", "at_deg": [...] | "turntable": N}')
         rate = validate.number(ang.get("rate_deg_s"), "angles.rate_deg_s")
         if rate == 0:
-            raise ClipError("angles.rate_deg_s must not be 0")
+            raise UsageError("angles.rate_deg_s must not be 0")
         s0 = validate.number(ang.get("start_deg"), "angles.start_deg", default=0.0)
         if ang.get("turntable"):
             n = validate.integer(ang["turntable"], "angles.turntable", 2, MAX_STEPS)      # before the list is built
@@ -677,7 +678,7 @@ def _timed(ctx, spec: dict) -> dict:
     else:
         times = [(f"t_{t:g}s", t, None) for t in validate.numbers(spec.get("at_s") or [], "at_s")]
     if not times or len(times) > MAX_STEPS or min(t for _, t, _ in times) < 0:
-        raise ClipError('timed mode needs 1 to 72 times at or after the start: "at_s": [seconds after the start] (or, '
+        raise UsageError('timed mode needs 1 to 72 times at or after the start: "at_s": [seconds after the start] (or, '
                         'for content turning at a known rate, "angles": {"rate_deg_s", "start_deg", "at_deg": [...] | '
                         '"turntable": N})')
     lead = validate.number(spec.get("lead_s"), "lead_s", 0, 5, default=0.25)

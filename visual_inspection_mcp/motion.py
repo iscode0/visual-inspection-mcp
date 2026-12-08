@@ -7,6 +7,7 @@ from __future__ import annotations
 import numpy as np
 
 from .clips import ClipError, IDLE_GAP_MS
+from .errors import UsageError
 
 
 class NoDetail(ValueError):
@@ -599,7 +600,7 @@ def spectrum(t: np.ndarray, v: np.ndarray, detrend_s: float = 0.5, max_peaks: in
     if len(t) < 32:
         return {"applicable": False, "reason": "fewer than 32 samples"}
     if not (np.isfinite(detrend_s) and detrend_s > 0):
-        raise ClipError(f"spectrum.detrend_s must be a positive number, not {detrend_s!r}")
+        raise UsageError(f"spectrum.detrend_s must be a positive number, not {detrend_s!r}")
     try:
         tu, vu, dt = _uniform(t, v)
     except ZeroDivisionError:

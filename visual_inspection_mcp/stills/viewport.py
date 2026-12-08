@@ -8,6 +8,7 @@ import time
 from . import core
 from .. import cdp, validate
 from ..clips import ClipError
+from ..errors import UsageError
 from ..platform import plat
 
 
@@ -21,17 +22,17 @@ def parse_viewport(spec, current: tuple[int, int]) -> tuple[int, int, str]:
         try:
             v = float(v)
         except (TypeError, ValueError):
-            raise ClipError(f"viewport {name} must be a number, not {v!r}. {usage}") from None
+            raise UsageError.about("screenshot", f"viewport {name} must be a number, not {v!r}. {usage}") from None
         return validate.integer(round(v) if v == v and abs(v) != float("inf") else v, f"viewport {name}", 16, 16384)
 
     def aspect(text, width):
         parts = str(text).replace("/", ":").split(":")
         if len(parts) != 2:
-            raise ClipError(f"an aspect is \"W:H\" such as \"16:9\", not {text!r}")
+            raise UsageError.about("screenshot", f"an aspect is \"W:H\" such as \"16:9\", not {text!r}")
         try:
             a, b = (float(v) for v in parts)
         except ValueError:
-            raise ClipError(f"an aspect is \"W:H\" such as \"16:9\", not {text!r}") from None
+            raise UsageError.about("screenshot", f"an aspect is \"W:H\" such as \"16:9\", not {text!r}") from None
         a, b = validate.number(a, "viewport aspect width", 0.01, 1000), validate.number(b, "viewport aspect height", 0.01, 1000)
         return side(width, "width"), side(width * b / a, "height"), f"{a:g}:{b:g}"
 
@@ -44,10 +45,10 @@ def parse_viewport(spec, current: tuple[int, int]) -> tuple[int, int, str]:
         if "x" in s:
             parts = s.split("x")
             if len(parts) != 2:
-                raise ClipError(f"unknown viewport {spec!r}; {usage}")
+                raise UsageError.about("screenshot", f"unknown viewport {spec!r}; {usage}")
             a, b = side(parts[0], "width"), side(parts[1], "height")
             return a, b, f"{a}x{b}"
-        raise ClipError(f"unknown viewport {spec!r}; presets: {sorted(core.VIEWPORTS)}, or \"WxH\", [w, h], \"16:9\"")
+        raise UsageError.about("screenshot", f"unknown viewport {spec!r}; presets: {sorted(core.VIEWPORTS)}, or \"WxH\", [w, h], \"16:9\"")
     if isinstance(spec, (list, tuple)) and len(spec) == 2:
         a, b = side(spec[0], "width"), side(spec[1], "height")
         return a, b, f"{a}x{b}"
@@ -59,7 +60,7 @@ def parse_viewport(spec, current: tuple[int, int]) -> tuple[int, int, str]:
         if "width" in spec and "height" in spec:
             a, b = side(spec["width"], "width"), side(spec["height"], "height")
             return a, b, f"{a}x{b}"
-    raise ClipError(usage)
+    raise UsageError.about("screenshot", usage)
 
 
 def _place(rect: list[int], hwnd: int) -> list[int]:

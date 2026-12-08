@@ -27,6 +27,7 @@ from pathlib import Path
 
 from . import policy
 from .clips import ClipError
+from .errors import UsageError
 
 ANCHORS = ("uv", "top-left", "top-right", "bottom-left", "bottom-right", "top", "bottom", "left", "right")
 FILE_NAME = ".visual-inspection-layout.json"
@@ -58,11 +59,11 @@ def check_name(name, what: str = "pin") -> str:
     """A pin or region name the caller chose: short text, no ":" (used for a region's corner pins), and
     for a region not one of the built-in anchor names."""
     if not isinstance(name, str) or not name.strip() or len(name) > MAX_NAME or any(ord(c) < 32 for c in name):
-        raise ClipError(f"a {what} name is 1-{MAX_NAME} characters of text, not {name!r}")
+        raise UsageError(f"a {what} name is 1-{MAX_NAME} characters of text, not {name!r}")
     if ":" in name:
-        raise ClipError(f'a {what} name may not contain ":"')
+        raise UsageError(f'a {what} name may not contain ":"')
     if what == "region" and name.lower() in RESERVED:
-        raise ClipError(f"{name!r} is a built-in anchor name ({sorted(RESERVED)}); give the region another name")
+        raise UsageError(f"{name!r} is a built-in anchor name ({sorted(RESERVED)}); give the region another name")
     return name
 
 
@@ -70,10 +71,10 @@ def check_settings(settings) -> dict:
     """The per-app defaults a caller may store, checked, so that a bad value fails here and not in every
     later capture of that app."""
     if not isinstance(settings, dict):
-        raise ClipError(f"settings is an object with any of {list(SETTINGS)}")
+        raise UsageError(f"settings is an object with any of {list(SETTINGS)}")
     bad = [k for k in settings if k not in SETTINGS]
     if bad:
-        raise ClipError(f"settings takes {list(SETTINGS)}; unknown: {bad}")
+        raise UsageError(f"settings takes {list(SETTINGS)}; unknown: {bad}")
     out = {}
     for k, v in settings.items():
         if v is None:
@@ -81,24 +82,24 @@ def check_settings(settings) -> dict:
         elif k == "scale":
             f = _finite([v], 1)
             if f is None or not 0 < f[0] <= 1:
-                raise ClipError(f"settings.scale is a number above 0 and at most 1, not {v!r}")
+                raise UsageError(f"settings.scale is a number above 0 and at most 1, not {v!r}")
             out[k] = f[0]
         elif k == "max_side":
             f = _finite([v], 1)
             if f is None or f[0] != int(f[0]) or not 16 <= f[0] <= 16384:
-                raise ClipError(f"settings.max_side is a whole number of px from 16 to 16384, not {v!r}")
+                raise UsageError(f"settings.max_side is a whole number of px from 16 to 16384, not {v!r}")
             out[k] = int(f[0])
         elif k == "budget":
             if not isinstance(v, dict) or [b for b in v if b not in ("max_tokens", "max_images")]:
-                raise ClipError('settings.budget is {"max_tokens", "max_images"}')
+                raise UsageError('settings.budget is {"max_tokens", "max_images"}')
             for b, n in v.items():
                 f = _finite([n], 1)
                 if f is None or f[0] <= 0:
-                    raise ClipError(f"settings.budget.{b} is a positive number, not {n!r}")
+                    raise UsageError(f"settings.budget.{b} is a positive number, not {n!r}")
             out[k] = dict(v)
         elif k == "title":
             if not isinstance(v, str) or len(v) > 200:
-                raise ClipError("settings.title is a short piece of text (part of the window title)")
+                raise UsageError("settings.title is a short piece of text (part of the window title)")
             out[k] = v
     return out
 
@@ -107,12 +108,12 @@ def place(x: float, y: float, size, anchor: str = "uv") -> dict:
     """A pin at frame px (x, y) of a window whose frame is ``size`` [w, h]."""
     anchor = (anchor or "uv").lower().replace("_", "-")
     if anchor not in ANCHORS:
-        raise ClipError(f"a pin's anchor is one of {list(ANCHORS)}")
+        raise UsageError(f"a pin's anchor is one of {list(ANCHORS)}")
     sz, at = _finite(size, 2), _finite([x, y], 2)
     if sz is None or sz[0] < 1 or sz[1] < 1:
         raise ClipError(f"the window has no size ({list(size)}): nothing can be placed in it")
     if at is None:
-        raise ClipError(f"a position is two finite numbers, not {[x, y]!r}")
+        raise UsageError(f"a position is two finite numbers, not {[x, y]!r}")
     (w, h), (x, y) = sz, at
     return {"anchor": anchor, "uv": [round(x / w, 6), round(y / h, 6)], "px": [round(x, 2), round(y, 2)],
             "size": [int(w), int(h)]}
@@ -265,7 +266,7 @@ def table(e: dict, win: dict, screen_point, names=None, image=None, relative_to:
 
 def _file(path) -> Path:
     if not path:
-        raise ClipError("save and load need a path: a file, or a project folder (the file is then "
+        raise UsageError("save and load need a path: a file, or a project folder (the file is then "
                         f"{FILE_NAME} in it). Nothing is ever saved without one")
     p = Path(str(path)).expanduser()
     if p.is_dir() or (not p.suffix and not p.exists()):
@@ -289,7 +290,7 @@ def save(marks: Marks, path, only: dict | None = None) -> dict:
     policy.require("save")
     p = policy.path(_file(path), "write")
     if p.suffix.lower() != ".json":
-        raise ClipError(f"a layout file's name ends in .json (or give a folder: the file is then {FILE_NAME} in it); "
+        raise UsageError(f"a layout file's name ends in .json (or give a folder: the file is then {FILE_NAME} in it); "
                         f"{p.name!r} does not")
     mine = [e for e in ([only] if only else marks.apps) if e["pins"] or e["regions"] or e["settings"]]
     if not mine:
@@ -402,10 +403,10 @@ def grid_path(path, root) -> dict:
         raise ClipError(f"a grid needs a box with a size, not {list(root)!r}")
     x, y, w, h = box
     if path is not None and not isinstance(path, str):
-        raise ClipError(f'a grid path is text such as "5.3.7", not {path!r}')
+        raise UsageError.about("pins.grid", f'a grid path is text such as "5.3.7", not {path!r}')
     text = "" if path is None else path.strip().strip(".")
     if len(text) > MAX_GRID_TEXT:
-        raise ClipError(f"grid path too long ({len(text)} characters): at most {MAX_GRID_STEPS} steps are needed")
+        raise UsageError.about("pins.grid", f"grid path too long ({len(text)} characters): at most {MAX_GRID_STEPS} steps are needed")
     u, v = 0.5, 0.5
     m = _END.search(text)
     if m:
@@ -415,7 +416,7 @@ def grid_path(path, root) -> dict:
     while pos < len(text):
         m = _STEP.match(text, pos)
         if not m:
-            raise ClipError(f"grid path {path!r}: steps are 1-9 or c (c(u,v)), separated by dots, with an optional "
+            raise UsageError.about("pins.grid", f"grid path {path!r}: steps are 1-9 or c (c(u,v)), separated by dots, with an optional "
                             'final "@u,v", e.g. "5.3.7" or "5.3.7@0.2,0.8"')
         if m.group(1):
             k = int(m.group(1)) - 1
@@ -429,10 +430,10 @@ def grid_path(path, root) -> dict:
             steps.append("c" if not m.group(2) else f"c({m.group(2)},{m.group(3)})")
         pos = m.end()
         if len(steps) > MAX_GRID_STEPS:
-            raise ClipError(f"grid path has more than {MAX_GRID_STEPS} steps; 7 reach one pixel of a 1920 px picture")
+            raise UsageError.about("pins.grid", f"grid path has more than {MAX_GRID_STEPS} steps; 7 reach one pixel of a 1920 px picture")
         if pos < len(text):
             if text[pos] != ".":
-                raise ClipError(f"grid path {path!r}: separate the steps with dots")
+                raise UsageError.about("pins.grid", f"grid path {path!r}: separate the steps with dots")
             pos += 1
     if _finite([x, y, w, h, u, v], 6) is None or max(w, h) > 1e7 * max(box[2], box[3], 1.0):
         raise ClipError(f"grid path {path!r} leaves the picture far behind (the cell is no longer a usable box)")

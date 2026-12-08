@@ -11,6 +11,7 @@ import numpy as np
 from . import aim, core, screen, source
 from .. import capture, config, imaging, validate
 from ..clips import ClipError, DEFAULT_TTL_S
+from ..errors import UsageError
 from ..platform import plat
 
 
@@ -141,7 +142,7 @@ def _point(p, w: int, h: int) -> tuple[float, float, int, str | None]:
             return x, y, patch, label
         p = p.get("at")
     if p is None:
-        raise ClipError('a point is [x, y] or {"at" | "px": [x, y], "patch", "label"}')
+        raise UsageError('a point is [x, y] or {"at" | "px": [x, y], "patch", "label"}')
     x, y = validate.numbers(p, "a point [x, y]", 2, -1e7, 1e7)
     if max(x, y) <= 1.0:
         x, y = min(w - 1, x * w), min(h - 1, y * h)
@@ -216,7 +217,7 @@ def colour(ctx: core.Context, ref, spec: dict | None = None, budget: dict | None
                         bx = aim._clamp(aim._rect_of(a, w, h), w, h)
                         members.append({"at": bx, "rgb": imaging.colour.region_colour(img[bx[1]:bx[1] + bx[3], bx[0]:bx[0] + bx[2]])})
                 if len(members) < 2:
-                    raise ClipError('each group of "same" needs two or more places: {"name", "at": [[x, y, w, h] | [x, y], ...]}')
+                    raise UsageError('each group of "same" needs two or more places: {"name", "at": [[x, y, w, h] | [x, y], ...]}')
                 groups.append({"name": g.get("name") or f"group {k}", **imaging.colour.compare_shades(members, tol_s)})
             out["same"] = {"mode": "groups", "groups": groups, "all_match": all(g["match"] for g in groups)}
         out["same"]["note"] = ("relative check: colours as captured, compared with each other. In a lit 3D view an "
@@ -224,7 +225,7 @@ def colour(ctx: core.Context, ref, spec: dict | None = None, budget: dict | None
                                "every colour; parts meant to match should still match each other where the light "
                                "is alike (lightness_only differences may be shading)")
     if len(out) <= len(source._head(ld)):
-        raise ClipError('ask for something: "points", "palette", "targets", "contrast" or "same"')
+        raise UsageError('ask for something: "points", "palette", "targets", "contrast" or "same"')
     if spec.get("image"):
         o = core.Out(ld.clip, budget, "colour", scale, max_side)
         items = []
@@ -256,13 +257,13 @@ def geometry(ctx: core.Context, ref, spec: dict | None = None, budget: dict | No
     blobs = None
     if spec.get("boxes"):
         if not isinstance(spec["boxes"], (list, tuple)):
-            raise ClipError("boxes is a list of [x, y, w, h]")
+            raise UsageError("boxes is a list of [x, y, w, h]")
         boxes = [[int(round(v)) for v in validate.numbers(b, "a box [x, y, w, h]", 4, -1e7, 1e7)] for b in spec["boxes"]]
         found = {"by": "given"}
     elif spec.get("colour"):
         key = {"hex": spec["colour"]} if isinstance(spec["colour"], (str, list)) else dict(spec["colour"])
         if not key.get("hex"):
-            raise ClipError('colour is "#rrggbb" or {"hex", "hue_deg": 20, "chroma": 0.5, "lightness": 0.35}')
+            raise UsageError('colour is "#rrggbb" or {"hex", "hue_deg": 20, "chroma": 0.5, "lightness": 0.35}')
         try:
             mask, found = imaging.colour.colour_key_mask(img, key["hex"], aim._num(key, "hue_deg", 20, 0, 180, "colour."),
                                                   aim._num(key, "chroma", 0.5, 0, 10, "colour."),
@@ -331,7 +332,7 @@ def views(ctx: core.Context, ref, which: list[str], options: dict | None = None,
         names += list(imaging.views.CVD) if v in ("cvd", "colour_blind", "color_blind") else [v]
     bad = [v for v in names if v not in core.VIEW_NAMES]
     if bad or not names:
-        raise ClipError(f"views must be chosen from {list(core.VIEW_NAMES)} (or \"cvd\" for the three simulations)"
+        raise UsageError(f"views must be chosen from {list(core.VIEW_NAMES)} (or \"cvd\" for the three simulations)"
                         + (f"; unknown: {bad}" if bad else ""))
     ld = source.open_image(ctx, ref)
     img = ld.img
@@ -361,7 +362,7 @@ def views(ctx: core.Context, ref, which: list[str], options: dict | None = None,
         elif v == "enhance":
             lo_p, hi_p = aim._num(opt, "low_pct", 0.5, 0, 100, "options."), aim._num(opt, "high_pct", 99.5, 0, 100, "options.")
             if lo_p >= hi_p:
-                raise ClipError("options.low_pct must be below options.high_pct")
+                raise UsageError("options.low_pct must be below options.high_pct")
             pic, numbers[v] = imaging.views.view_enhance(base, opt.get("enhance", "levels"), lo_p, hi_p,
                                                    aim._num(opt, "gamma", 1.0, 0.05, 20, "options."))
             tiles.append({"img": pic, "label": "ENHANCED, not real colours: " + numbers[v]["mapping"],
@@ -430,7 +431,7 @@ def context(ctx: core.Context, ref, kind: str = "scales", budget: dict | None = 
                                     [ld.origin] * len(tiles))
         out["sheet"] = {"scale": lay["scale"], "items": lay["items"]}
     else:
-        raise ClipError('kind is "scales" or "backgrounds" (viewport presets are the "viewport" argument of still and '
+        raise UsageError('kind is "scales" or "backgrounds" (viewport presets are the "viewport" argument of still and '
                         "the viewport hook of screenshot_batch)")
     out["budget"] = o.budget()
     return out
@@ -452,7 +453,7 @@ def compare(ctx: core.Context, a, b, spec: dict | None = None, budget: dict | No
         out["alignment"] = al["alignment"]
         origin = al["alignment"].get("overlap_origin_in_image", [0, 0])
     elif mode != "before_after":
-        raise ClipError('mode is "before_after" (same framing, two moments) or "reference" (a mockup or reference image '
+        raise UsageError('mode is "before_after" (same framing, two moments) or "reference" (a mockup or reference image '
                         "as a, the capture as b)")
     elif ia.shape != ib.shape:
         raise ClipError(f"the two images differ in size ({ia.shape[1]}x{ia.shape[0]} and {ib.shape[1]}x{ib.shape[0]}); "
@@ -469,7 +470,7 @@ def compare(ctx: core.Context, a, b, spec: dict | None = None, budget: dict | No
     wanted = [wanted] if isinstance(wanted, str) else list(wanted)
     bad = [w for w in wanted if w not in ("heatmap", "blink", "overlay", "side_by_side")]
     if bad:
-        raise ClipError(f'outputs are chosen from "heatmap", "blink", "overlay", "side_by_side"; unknown: {bad}')
+        raise UsageError(f'outputs are chosen from "heatmap", "blink", "overlay", "side_by_side"; unknown: {bad}')
     if wanted:
         o = core.Out(lb.clip, budget, "compare", scale, max_side)
         # pictures of two moments with the same framing map back to a's stored pixels (and to b's when
@@ -533,7 +534,7 @@ def compare(ctx: core.Context, a, b, spec: dict | None = None, budget: dict | No
 
 def sheet(ctx: core.Context, items: list, budget: dict | None = None, scale=None, max_side=None) -> dict:
     if not items:
-        raise ClipError("items is a list of images: {\"capture_id\" | \"target\" | \"path\", optional region, \"label\", \"zoom\"}")
+        raise UsageError("items is a list of images: {\"capture_id\" | \"target\" | \"path\", optional region, \"label\", \"zoom\"}")
     loaded, tiles, rows = [], [], []
     for k, it in enumerate(items):
         it = {"capture_id": it} if isinstance(it, str) else dict(it)
@@ -609,7 +610,7 @@ def _flicker_frames(ctx: core.Context, ref: dict, f: dict) -> tuple:
         return crops, clip, [x, y], how, screen.screen_map(wininfo, (x, y))
     cid = source.normal_ref(ref).get("capture_id")
     if not cid:
-        raise ClipError("flicker needs a live target, a sequence (its shots are the frames) or a video clip")
+        raise UsageError("flicker needs a live target, a sequence (its shots are the frames) or a video clip")
     clip = ctx.store.get(cid)
     images = clip.source.get("images") or {}
     if images and not ref.get("shot"):
@@ -619,7 +620,7 @@ def _flicker_frames(ctx: core.Context, ref: dict, f: dict) -> tuple:
         return [imaging.colour.bgr(ld.img) for ld in lds], clip, lds[0].origin, {"frames_from": "the shots of the sequence",
                                                                           "shots": list(images)[:32]}, lds[0].screen()
     if clip.source.get("kind") == "still":
-        raise ClipError("one still has nothing to flicker against: give a live target, a sequence or a video clip")
+        raise UsageError("one still has nothing to flicker against: give a live target, a sequence or a video clip")
     first = source.open_image(ctx, ref)
     start = first.frame or 0
     got = [fr.copy() for _, fr in clip.decode(list(range(start, min(clip.n, start + n))))]

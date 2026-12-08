@@ -14,6 +14,7 @@ import numpy as np
 
 from .. import cdp, imaging, pins as pinning, render, validate
 from ..clips import Clip, ClipError, DEFAULT_TTL_S
+from ..errors import UsageError
 from ..platform import plat
 
 
@@ -151,10 +152,10 @@ def asked_scale(w: int, h: int, scale=None, max_side=None) -> float:
     if scale:
         s = validate.number(scale, "scale")
         if not 0 < s <= 1:
-            raise ClipError("scale is above 0 and at most 1: it only makes a picture smaller (inspect_zoom enlarges)")
+            raise UsageError.about("out", "scale is above 0 and at most 1: it only makes a picture smaller (inspect_zoom enlarges)")
     if max_side:
         if validate.number(max_side, "max_side") < 1:
-            raise ClipError("max_side is a length in pixels")
+            raise UsageError.about("out", "max_side is a length in pixels")
         s = min(s, float(max_side) / max(w, h))
     return s
 
@@ -180,7 +181,7 @@ def from_view(box: list, view, w: int, h: int) -> list[float]:
     else:
         sc = float(view)
         if not 0 < sc <= 1:
-            raise ClipError("region_view is the scale (0-1) of the picture the region was read from, or its to_native")
+            raise UsageError.about("image", "region_view is the scale (0-1) of the picture the region was read from, or its to_native")
         fx, fy = w / max(1, int(w * sc)), h / max(1, int(h * sc))      # the size shrink() gave that picture
         ox = oy = ax = ay = 0
     return [ox + (box[0] - ax) * float(fx), oy + (box[1] - ay) * float(fy), box[2] * float(fx), box[3] * float(fy)]
@@ -192,7 +193,7 @@ class Out:
 
     def __init__(self, clip: Clip, budget: dict | None, op: str, scale=None, max_side=None):
         if budget is not None and not isinstance(budget, dict):
-            raise ClipError('budget is {"max_tokens": N, "max_images": N}')
+            raise UsageError.about("out", 'budget is {"max_tokens": N, "max_images": N}')
         b = {**DEFAULT_BUDGET, **(budget or {})}
         self.folder, self.op = clip.folder, op
         self.scale, self.max_side = scale or None, max_side or None

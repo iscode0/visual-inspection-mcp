@@ -8,6 +8,7 @@ import numpy as np
 
 from . import config
 from .clips import ClipError
+from .errors import UsageError
 
 MAX_SIDE = config.max_image_side()      # pictures are kept within this side (a setting; see config.py)
 LABEL_H = 22
@@ -54,7 +55,7 @@ def filmstrip(tiles: list[dict], zoom: float | None = None, cols: int | None = N
         raise ClipError("a filmstrip tile is empty (the crop has no pixels)")
     if zoom is not None and zoom is not False and zoom != 0:
         if isinstance(zoom, bool) or not isinstance(zoom, (int, float)) or not math.isfinite(zoom) or zoom <= 0:
-            raise ClipError(f"zoom must be a positive finite number, not {zoom!r}")
+            raise UsageError(f"zoom must be a positive finite number, not {zoom!r}")
     z = min(float(zoom), MAX_SIDE / max(cw, ch)) if zoom else 320 / cw
     pad = 4
     # The crop is scaled evenly (one factor for both axes) and centred in its cell; a cell is at least

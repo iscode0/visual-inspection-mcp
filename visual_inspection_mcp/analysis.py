@@ -19,6 +19,7 @@ import numpy as np
 
 from . import capture, config, inputs, motion, policy, render, validate
 from .clips import Clip, ClipError, DEFAULT_TTL_S, activity, iso, resolve_keyframe
+from .errors import UsageError
 from .platform import plat
 
 PIX_THR = 24                 # a pixel "differs" when any channel moves by more than this (0-255)
@@ -80,7 +81,7 @@ def decode_frames(clip: Clip, indices, crop=None) -> dict:
 def _budget(budget) -> tuple[dict, list[str]]:
     """The call's budget with every number checked, and what was clamped."""
     if budget is not None and not isinstance(budget, dict):
-        raise ClipError('budget must be an object such as {"max_tokens": 8000}')
+        raise UsageError('budget must be an object such as {"max_tokens": 8000}')
     bud = {**DEFAULT_BUDGET, **(budget or {})}
     degraded = []
     bud["max_filmstrips"] = validate.integer(bud["max_filmstrips"], "budget.max_filmstrips", 0)
@@ -100,9 +101,9 @@ def region_to_px(clip: Clip, region) -> tuple[int, int, int, int]:
     try:
         x, y, w, h = [float(v) for v in region]
     except Exception as e:
-        raise ClipError("region must be [x, y, w, h] as fractions (0-1) of the captured frame") from e
+        raise UsageError("region must be [x, y, w, h] as fractions (0-1) of the captured frame") from e
     if not (0 <= x < 1 and 0 <= y < 1 and 0 < w < float("inf") and 0 < h < float("inf")):
-        raise ClipError(f"region {region} is outside the frame; use fractions 0-1 as [x, y, w, h]")
+        raise UsageError(f"region {region} is outside the frame; use fractions 0-1 as [x, y, w, h]")
     # a region at the far edge keeps at least its last pixel: the origin never rounds onto the frame's size
     x0 = min(clip.width - 1, int(round(x * clip.width)))
     y0 = min(clip.height - 1, int(round(y * clip.height)))
@@ -113,16 +114,16 @@ def region_to_px(clip: Clip, region) -> tuple[int, int, int, int]:
 
 def normalize_window(clip: Clip, spec: dict, k: int, app_events: dict | None, default_pick: str = "only") -> dict:
     if not isinstance(spec, dict):
-        raise ClipError("each window must be an object")
+        raise UsageError("each window must be an object")
     exp = spec.get("expected", "any")
     exp = {"type": exp} if isinstance(exp, str) else dict(exp or {})
     typ = exp.get("type", "any")
     if typ not in TYPES:
-        raise ClipError(f"expected.type must be one of {TYPES}, got {typ!r}")
+        raise UsageError(f"expected.type must be one of {TYPES}, got {typ!r}")
     color = exp.get("colour", exp.get("color"))        # "colour" is accepted too
     if color is not None:
         if typ in ("motion", "any", "freeze") or isinstance(color, (str, bytes, dict)):
-            raise ClipError("expected.colour is [r, g, b] (0-255 each) and applies to flash, change, appear, disappear")
+            raise UsageError("expected.colour is [r, g, b] (0-255 each) and applies to flash, change, appear, disappear")
         color = [int(round(v)) for v in validate.numbers(color, "expected.colour", 3, 0, 255)]
     wid = str(spec.get("id") or f"w{k + 1}")
     w = {
@@ -142,7 +143,7 @@ def normalize_window(clip: Clip, spec: dict, k: int, app_events: dict | None, de
         "clamped": [], "problems": [],
     }
     if w["expected"]["pick"] not in ("only", "first", "last", "nearest"):
-        raise ClipError("expected.pick must be only, first, last or nearest")
+        raise UsageError("expected.pick must be only, first, last or nearest")
     if w["expected"]["pick"] == "nearest" and spec.get("keyframe") is None:
         w["clamped"].append('expected.pick "nearest" needs a keyframe to be near to; without one the first '
                             "candidate is used")
@@ -651,12 +652,12 @@ def load_event_log(clip: Clip, spec: dict) -> dict:
                   in the video (a one-frame flash is ideal). The tool finds it and derives the offset.
     """
     if not isinstance(spec, dict) or not spec.get("path"):
-        raise ClipError('event_log needs {"path": file}: a JSON list, {"events": [...]} or JSON lines')
+        raise UsageError('event_log needs {"path": file}: a JSON list, {"events": [...]} or JSON lines')
     rows = inputs.read_rows(spec["path"], "event log", ("events",))
     tf, nf = spec.get("time_field", "t_wall"), spec.get("name_field", "name")
     clock = spec.get("clock", "wall")
     if clock not in ("wall", "app"):
-        raise ClipError('event_log.clock must be "wall" or "app"')
+        raise UsageError('event_log.clock must be "wall" or "app"')
     ev = []
     for r in rows:
         if not isinstance(r, dict) or tf not in r or nf not in r:
@@ -674,7 +675,7 @@ def load_event_log(clip: Clip, spec: dict) -> dict:
     if clock == "app":
         sync = spec.get("sync")
         if not sync or "event" not in sync:
-            raise ClipError('clock "app" needs sync: {"event": <name of a log event visible in the video>}')
+            raise UsageError('clock "app" needs sync: {"event": <name of a log event visible in the video>}')
         app_t = next((tt for nm, tt in ev if nm == sync["event"]), None)
         if app_t is None:
             raise ClipError(f"sync event {sync['event']!r} is not in the log")
@@ -746,7 +747,7 @@ def analyze(clip: Clip, windows: list[dict], event_log: dict | None = None, budg
             default_pick: str = "only") -> dict:
     t_start = time.perf_counter()
     if not windows or not isinstance(windows, (list, tuple)):
-        raise ClipError("give at least one window: {question, expected, region, keyframe, ...}")
+        raise UsageError("give at least one window: {question, expected, region, keyframe, ...}")
     if not clip.n:
         raise no_frames(clip)
     bud, degraded = _budget(budget)
@@ -831,7 +832,7 @@ def assert_order(clip: Clip, a: dict, b: dict, max_gap_ms: float, min_gap_ms: fl
     max_gap_ms = validate.number(max_gap_ms, "max_gap_ms")
     min_gap_ms = validate.number(min_gap_ms, "min_gap_ms", default=0.0)
     if not isinstance(a, dict) or not isinstance(b, dict):
-        raise ClipError("a and b must be analysis windows (objects)")
+        raise UsageError("a and b must be analysis windows (objects)")
     rep = analyze(clip, [{**a, "id": a.get("id", "A")}, {**b, "id": b.get("id", "B")}], event_log,
                   default_pick="first")
     ra, rb = rep["windows"]
@@ -864,7 +865,7 @@ def compare(clip_a: Clip, clip_b: Clip, windows: list[dict], event_log_a: dict |
     """Run the same windows on two clips, aligned on each clip's own keyframe, and report the differences."""
     t_start = time.perf_counter()
     if not windows or not isinstance(windows, (list, tuple)):
-        raise ClipError("give at least one window: {question, expected, region, keyframe, ...}")
+        raise UsageError("give at least one window: {question, expected, region, keyframe, ...}")
     for c in (clip_a, clip_b):
         if not c.n:
             raise no_frames(c)
@@ -876,7 +877,7 @@ def compare(clip_a: Clip, clip_b: Clip, windows: list[dict], event_log_a: dict |
         specs = []
         for s in windows:
             if not isinstance(s, dict):
-                raise ClipError("each window must be an object")
+                raise UsageError("each window must be an object")
             s = dict(s)
             if f"keyframe_{which}" in s:
                 s["keyframe"] = s[f"keyframe_{which}"]

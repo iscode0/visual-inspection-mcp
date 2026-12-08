@@ -17,12 +17,14 @@ import traceback
 import anyio
 import numpy as np
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import ValidationError
 
 from . import analysis, camera, capture, config, features, launch as launcher, log as logs, policy, sequences
-from . import __version__, stills, tracking, validate
+from . import __version__, helpdocs, stills, tracking, validate
 from .clips import ClipError, ClipStore, DEFAULT_TTL_S, HOME, clamp_ttl, iso
 from .clips import import_video as import_video_file
-from .errors import MissingDependency, TargetError
+from .errors import MissingDependency, TargetError, UsageError
 from .platform import plat
 
 INSTRUCTIONS = """Use this when you need to see or check what an app shows, still or moving: take a
@@ -59,7 +61,8 @@ picture.
 Optional pieces are separate installs, found when used: status.features says which are there (FFmpeg, the
 capture backend, a browser, UI Automation) and how to install a missing one; a tool that needs one says so.
 The server's owner can switch capabilities off (shell and HTTP hooks and file paths outside its folders
-are off by default); a refused call says which setting applies, and status.policy lists them."""
+are off by default); a refused call says which setting applies, and status.policy lists them.
+Call help(topic) for details and worked examples; help() lists topics."""
 
 mcp = MCPServer("visual_inspection", instructions=INSTRUCTIONS, version=__version__)
 store = ClipStore()
@@ -77,6 +80,8 @@ def _fail(e: Exception) -> dict:
         out["candidates"] = e.candidates
     if isinstance(e, MissingDependency) and e.feature:
         out["missing"] = e.feature          # its key in status.features
+    if isinstance(e, UsageError):
+        out["help"] = e.topic               # the call itself was wrong: _logged names the topic and points to it
     if not isinstance(e, (ClipError, TargetError)):
         out["trace"] = traceback.format_exc(limit=3)
     return out
@@ -144,18 +149,18 @@ def _check_keys(keys, duration_s: float) -> list[dict]:
         return []
     policy.require("keys")
     if not isinstance(keys, (list, tuple)):
-        raise ClipError('keys must be a list such as [{"key": "space", "at_s": 1.0, "mark": "jump"}]')
+        raise UsageError('keys must be a list such as [{"key": "space", "at_s": 1.0, "mark": "jump"}]')
     out = []
     for i, k in enumerate(keys):
         if not isinstance(k, dict) or not isinstance(k.get("key"), str) or not k["key"]:
-            raise ClipError(f'keys[{i}] must be an object with a "key" (a key name), not {k!r}')
+            raise UsageError(f'keys[{i}] must be an object with a "key" (a key name), not {k!r}')
         at = validate.number(k.get("at_s"), f"keys[{i}].at_s", 0, default=0.0)
         if at > duration_s:
-            raise ClipError(f"keys[{i}].at_s is {at:g} s, after the recording ends ({duration_s:g} s)")
+            raise UsageError(f"keys[{i}].at_s is {at:g} s, after the recording ends ({duration_s:g} s)")
         plat.key_code(k["key"])          # an unknown or untypable key is refused here, before anything starts
         mark_name = k.get("mark") or f"key_{k['key']}"
         if not isinstance(mark_name, str):
-            raise ClipError(f"keys[{i}].mark must be a name, not {mark_name!r}")
+            raise UsageError(f"keys[{i}].mark must be a name, not {mark_name!r}")
         out.append({"key": k["key"], "at_s": at, "mark": mark_name})
     return sorted(out, key=lambda k: k["at_s"])
 
@@ -175,10 +180,11 @@ def _out(out) -> tuple:
     if out is None:
         return None, None, None, None
     if not isinstance(out, dict):
-        raise ClipError('out is an object: {"scale", "max_side", "picture", "budget": {"max_tokens", "max_images"}}')
+        raise UsageError.about("out", 'out is an object: {"scale", "max_side", "picture", "budget": {"max_tokens", '
+                               '"max_images"}}')
     odd = sorted(set(out) - set(OUT_KEYS))
     if odd:
-        raise ClipError(f"out has no {odd[0]!r}; it takes: scale, max_side, picture, budget")
+        raise UsageError.about("out", f"out has no {odd[0]!r}; it takes: scale, max_side, picture, budget")
     budget = out.get("budget")
     flat = {k: out[k] for k in ("max_tokens", "max_images") if out.get(k) is not None}
     if flat:
@@ -188,14 +194,19 @@ def _out(out) -> tuple:
 
 def _need(value, name: str, action: str):
     if value in (None, "", {}):
-        raise ClipError(f'action "{action}" needs {name}')
+        raise UsageError(f'action "{action}" needs {name}')
+    return value
+
+
+def _switch(tool: str, value):
+    """The argument that picks what `tool` does (its action, find or mode), checked against the values that
+    have a help topic: helpdocs.SWITCHES is the one list of them."""
+    if value not in helpdocs.SWITCHES[tool][1]:
+        raise UsageError(helpdocs.one_of(tool))
     return value
 
 
 # ------------------------------------------------------------------ windows
-
-WINDOW_ACTIONS = ("restore_no_focus", "send_to_back", "park_offscreen", "unpark")
-
 
 @mcp.tool()
 async def list_windows(query: str = "", target: dict | None = None, action: str = "") -> dict:
@@ -212,9 +223,9 @@ async def list_windows(query: str = "", target: dict | None = None, action: str 
     """
     def go():
         if action or target:
-            if action not in WINDOW_ACTIONS:
-                raise ClipError("action must be " + ", ".join(WINDOW_ACTIONS[:-1]) + " or " + WINDOW_ACTIONS[-1]
-                                + (" (to list windows, give neither target nor action)" if not action else ""))
+            if not action:
+                raise UsageError(helpdocs.one_of("list_windows") + " (to list windows, give neither target nor action)")
+            _switch("list_windows", action)
             hwnd = _resolve(_need(target, "target", action))
             return {"action": action, "window": getattr(plat, action)(hwnd)}
         return {"windows": plat.list_windows(query or None), "display_refresh_hz": plat.compositor_hz(),
@@ -276,6 +287,7 @@ async def manage(action: str, id: str = "", everything: bool = False, include_ke
       re-enables it; ttl_s = seconds it lives after its last use (30 s to 24 h).
     """
     def go():
+        _switch("manage", action)
         if action == "close":
             if everything:
                 done = launcher.close_all(launches)
@@ -295,9 +307,7 @@ async def manage(action: str, id: str = "", everything: bool = False, include_ke
             _need(id, "id (a capture_id) or everything=true", action)
             return {"released": [id] if store.release(id) else [],
                     "note": None if id not in store.clips else "still present"}
-        if action == "keep":
-            return store.retain(_need(id, "id (a capture_id)", action), keep, ttl_s).summary()
-        raise ClipError('action must be "close", "release" or "keep"')
+        return store.retain(_need(id, "id (a capture_id)", action), keep, ttl_s).summary()
     return await _run(go)
 
 
@@ -414,7 +424,8 @@ async def screenshot(image: dict, viewport: str = "", out: dict | None = None, k
     """
     def go():
         if not isinstance(image, dict):
-            raise ClipError('image is an object: {"target": {...}} | {"path": file} | {"capture_id": id}, plus a crop')
+            raise UsageError.about("image", 'image is an object: {"target": {...}} | {"path": file} | '
+                                   '{"capture_id": id}, plus a crop')
         budget, scale, max_side, _ = _out(out)
         ref = {**image, **({"viewport": viewport} if viewport else {}), **({"keep": True} if keep else {}),
                "ttl_s": ttl_s}
@@ -452,7 +463,7 @@ async def inspect_layout(image: dict, elements: dict | bool | None = None, chang
         if elements:
             target = image.get("target") if isinstance(image, dict) else None
             if not target:
-                raise ClipError('elements needs a live window: image = {"target": {...}}')
+                raise UsageError('elements needs a live window: image = {"target": {...}}')
             return stills.aim.list_elements(sctx, target, {} if elements is True else dict(elements))
         spec = {"changed": changed, "previous": previous or None, "min_size": min_size, "max_regions": max_regions,
                 "screen": screen, "image": True if picture is None else bool(picture)}
@@ -491,6 +502,7 @@ async def pins(action: str = "get", target: dict | None = None, image: dict | No
     """
     def go():
         budget, scale, max_side, picture = _out(out)
+        _switch("pins", (action or "get").lower() if isinstance(action, str) else action)
         return stills.pinstool.pins_tool(sctx, action, target, image, pins, regions, names, scope or None, settings, cell,
                                 file, view, bool(picture), budget, scale, max_side)
     return await _run(go)
@@ -566,13 +578,11 @@ async def inspect_geometry(image: dict, find: str = "boxes", boxes: list | None 
     """
     def go():
         budget, scale, max_side, picture = _out(out)
-        what = "flicker" if flicker and find == "boxes" else find
+        what = "flicker" if flicker and find == "boxes" else _switch("inspect_geometry", find)
         if what in ("seams", "flicker"):
             spec = {**(seams or {}), "flicker": (flicker or True) if what == "flicker" else None,
                     "image": bool(picture)}
             return stills.measure.seams(sctx, image, spec, budget, scale, max_side)
-        if what != "boxes":
-            raise ClipError('find is "boxes", "seams" or "flicker"')
         spec = {**(options or {}), "boxes": boxes, "grid": grid, "colour": colour, "image": bool(picture)}
         return stills.measure.geometry(sctx, image, spec, budget, scale, max_side)
     return await _run(go)
@@ -605,14 +615,14 @@ async def inspect_views(image: dict | None = None, views: list[str] | None = Non
         budget, scale, max_side, _ = _out(out)
         if items is not None:
             if image or views:
-                raise ClipError("give items (a sheet of several pictures) or image + views, not both")
+                raise UsageError("give items (a sheet of several pictures) or image + views, not both")
             return stills.measure.sheet(sctx, items, budget, scale, max_side)
         _need(image, "image (or items)", "inspect_views")
         which = list(views or [])
         special = [v for v in which if v in CONTEXT_VIEWS]
         if special:
             if len(which) != 1:
-                raise ClipError(f'"{special[0]}" is a sheet of its own: ask for it alone, views: ["{special[0]}"]')
+                raise UsageError(f'"{special[0]}" is a sheet of its own: ask for it alone, views: ["{special[0]}"]')
             return stills.measure.context(sctx, image, special[0], budget, scale, max_side)
         return stills.measure.views(sctx, image, which, options, budget, separate, include_original, scale, max_side)
     return await _run(go)
@@ -638,6 +648,7 @@ async def compare_screenshots(a: dict, b: dict, mode: str = "before_after", outp
     """
     def go():
         budget, scale, max_side, _ = _out(out)
+        _switch("compare_screenshots", mode)
         spec = {"mode": mode, "outputs": outputs, "threshold": threshold, "align": align,
                 "scale": reference_scale or None, "opacity": opacity}
         return stills.measure.compare(sctx, a, b, spec, budget, scale, max_side)
@@ -670,14 +681,13 @@ async def screenshot_sequence(action: str, target: dict | None = None, sequence_
     """
     def go():
         budget, scale, max_side, _ = _out(out)
+        _switch("screenshot_sequence", action)
         if action == "start":
             return sequences.sequence_start(sctx, _need(target, "target", action), defaults, first_shot)
         _need(sequence_id, "sequence_id", action)
         if action == "shot":
             return sequences.sequence_shot(sctx, sequence_id, label, wait, capture, scale, max_side)
-        if action == "end":
-            return sequences.sequence_end(sctx, sequence_id, sheet, budget, scale, max_side)
-        raise ClipError('action must be "start", "shot" or "end"')
+        return sequences.sequence_end(sctx, sequence_id, sheet, budget, scale, max_side)
     return await _run(go)
 
 
@@ -713,7 +723,7 @@ async def screenshot_batch(target: dict, steps: list | None = None, hook: dict |
     def go():
         budget, scale, max_side, _ = _out(out)
         if timed is not None and not isinstance(timed, dict):
-            raise ClipError('timed is an object: {"at_s": [...], "start": hook, "angles", "duration_s", "fps"}')
+            raise UsageError('timed is an object: {"at_s": [...], "start": hook, "angles", "duration_s", "fps"}')
         t = timed or {}
         spec = {"target": target, "steps": steps, "hook": hook, "camera": camera, "capture": capture, "wait": wait,
                 "trim": trim, "settle_ms": settle_ms, "timeout_ms": timeout_ms,
@@ -791,6 +801,7 @@ async def recording(action: str, target: dict | None = None, id: str = "", fps: 
       read raw input (many games) will not react.
     """
     def go():
+        _switch("recording", action)
         if action == "start":
             r = _start(_need(target, "target", action), fps, max_width, "file", 0, keep, ttl_s, max_duration_s)
             rid = _new_id("r")
@@ -806,8 +817,6 @@ async def recording(action: str, target: dict | None = None, id: str = "", fps: 
             recorders[bid] = r
             return {"buffer_id": bid, "target": r.info, "fps": r.fps, "seconds": r.ring_s,
                     "display_refresh_hz": r.refresh, "backend": r.backend.get("backend")}
-        if action not in ("stop", "buffer_save", "mark", "key"):
-            raise ClipError('action must be "start", "stop", "buffer_start", "buffer_save", "mark" or "key"')
         if action == "key":
             policy.require("keys")
         r = _rec(_need(id, "id (a recording_id or buffer_id)", action))
@@ -825,7 +834,7 @@ async def recording(action: str, target: dict | None = None, id: str = "", fps: 
             return _clip_result(clip)
         if action == "buffer_save":
             if r.mode != "ring":
-                raise ClipError(f'{id} is a recording, not a replay buffer; use action "stop"')
+                raise UsageError.about("recording.stop", f'{id} is a recording, not a replay buffer; use action "stop"')
             r.keep, r.ttl_s = keep, clamp_ttl(validate.number(ttl_s, "ttl_s", 0, default=DEFAULT_TTL_S))
             clip = r.save_ring(validate.number(last_s, "last_s", 0, default=0) or None)
             if stop:
@@ -868,7 +877,7 @@ async def video_frame(capture_id: str = "", target: dict | None = None, keyframe
         if capture_id:
             return analysis.make_preview(store.get(capture_id), keyframe, region, event_log)
         if not target:
-            raise ClipError("give capture_id or target")
+            raise UsageError("give capture_id or target")
         return analysis.preview_live(_resolve(target), region, LIVE)
     return await _run(go)
 
@@ -907,7 +916,7 @@ async def analyze_video(capture_id: str, windows: list[dict] | None = None, orde
         clip = store.get(capture_id)
         if order is not None:
             if not isinstance(order, dict) or not order.get("a") or not order.get("b"):
-                raise ClipError('order is {"a": window, "b": window, "max_gap_ms": N, "min_gap_ms": 0}')
+                raise UsageError('order is {"a": window, "b": window, "max_gap_ms": N, "min_gap_ms": 0}')
             return analysis.assert_order(clip, order["a"], order["b"], order.get("max_gap_ms"),
                                          order.get("min_gap_ms") or 0, event_log)
         return analysis.analyze(clip, _need(windows, "windows (or order)", "analyze_video"), event_log, budget)
@@ -971,6 +980,17 @@ async def motion_image(capture_id: str, spec: dict, event_log: dict | None = Non
     return await _run(lambda: tracking.picture(store.get(capture_id), spec, event_log))
 
 
+@mcp.tool(name="help", structured_output=False)
+async def help_topic(topic: str = "") -> str:
+    """Explain a tool, one of its actions or a workflow: which options go together, defaults and good
+    values, a worked example, common mistakes.
+
+    topic: "recording", "recording.start", "pins.grid", "workflows.coarse_to_fine", "coordinates", ...
+    Without one: the list of topics.
+    """
+    return helpdocs.render(topic)
+
+
 def _slim(o):
     """A tool's input schema without what carries no meaning: the generated titles (the parameter's own
     name again) and "additionalProperties": true (the default)."""
@@ -981,13 +1001,32 @@ def _slim(o):
 
 
 def _logged(name: str, fn):
-    """The tool with one log line for each call (arguments in brief, duration, result size, error)."""
+    """The tool with one log line for each call (arguments in brief, duration, result size, error). An
+    error that says the call itself was wrong ends with the help topic for that tool and action."""
     @functools.wraps(fn)
     async def call(*a, **k):
         t0 = time.perf_counter()
         out = await fn(*a, **k)
+        if isinstance(out, dict) and "error" in out and "help" in out:
+            out["help"] = out["help"] or helpdocs.topic_for(name, k)
+            out["error"] = f'{str(out["error"]).rstrip(". ")}; see help("{out["help"]}")'
         logs.tool_call(name, k, out, t0)
         return out
+    return call
+
+
+def _pointed(tool):
+    """tool.run, with the help topic added to the error for arguments that do not fit the schema (a
+    missing or misspelt argument, a wrong type): those are refused before the tool's own code runs."""
+    run = tool.run
+
+    async def call(arguments, *a, **k):
+        try:
+            return await run(arguments, *a, **k)
+        except ToolError as e:
+            if not isinstance(e.__cause__, ValidationError):
+                raise
+            raise ToolError(f'{e}\nsee help("{helpdocs.topic_for(tool.name, arguments)}")') from e.__cause__
     return call
 
 
@@ -995,6 +1034,7 @@ try:      # the schemas are sent to the client with every session: keep them sma
     for _t in mcp._tool_manager.list_tools():
         _t.parameters = _slim(_t.parameters)
         _t.fn = _logged(_t.name, _t.fn)
+        object.__setattr__(_t, "run", _pointed(_t))
     WRAPPED = True
 except Exception as _e:      # the SDK's internals changed: the tools still work, but calls are not logged
     WRAPPED = False

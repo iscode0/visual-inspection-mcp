@@ -12,6 +12,7 @@ import numpy as np
 from . import core, measure, screen, source
 from .. import capture, cdp, imaging, validate
 from ..clips import ClipError
+from ..errors import UsageError
 from ..platform import plat
 
 
@@ -129,7 +130,7 @@ def layout_map(ctx: core.Context, ref, spec: dict | None = None, budget: dict | 
             elif before.shape[:2] == tuple(win["frame_size"][::-1]):
                 frames = [before[off[1]:off[1] + H, off[0]:off[0] + W], img]
         else:
-            raise ClipError('changed on a stored capture needs the other picture: {"capture_id": id, ...}')
+            raise UsageError('changed on a stored capture needs the other picture: {"capture_id": id, ...}')
         if frames and len(frames) >= 2:
             mask = np.zeros((H, W), bool)
             for a, b in zip(frames, frames[1:]):

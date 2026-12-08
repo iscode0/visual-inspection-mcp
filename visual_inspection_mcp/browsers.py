@@ -21,6 +21,7 @@ from urllib.parse import unquote, urlparse
 from . import config, policy
 from .chromium import BLOCKED_SWITCHES, URL_SCHEMES
 from .errors import ClipError, MissingDependency
+from .errors import UsageError
 
 # family -> (name for people, program names to look for on PATH); the order is the order of preference
 FAMILIES = {"chrome": ("Google Chrome", ("chrome", "google-chrome", "google-chrome-stable")),
@@ -107,7 +108,7 @@ def check_url(url) -> str:
     u = str(url).strip() if isinstance(url, str) else ""
     scheme = u.split(":", 1)[0].lower() if ":" in u else ""
     if not u or u.startswith("-") or scheme not in URL_SCHEMES or any(c in u for c in "\r\n\0"):
-        raise ClipError(f"url must start with http://, https://, file:, about: or data:, not {str(url)[:80]!r} "
+        raise UsageError.about("launch", f"url must start with http://, https://, file:, about: or data:, not {str(url)[:80]!r} "
                         "(a local page is http://localhost:PORT/...; a file can also be given as `file`)")
     if scheme == "file":
         parts = urlparse(u)
@@ -123,17 +124,17 @@ def check_browser_args(args) -> list[str]:
     if args is None:
         return []
     if isinstance(args, (str, bytes)) or not hasattr(args, "__iter__"):
-        raise ClipError("args is a list of strings")
+        raise UsageError.about("launch", "args is a list of strings")
     out = []
     for a in args:
         text = str(a).strip()
         name = text.split("=", 1)[0].lower()
         if not text.startswith("-"):
-            raise ClipError(f"browser args must be switches (\"--name\" or \"--name=value\"), not {text[:60]!r}: "
+            raise UsageError.about("launch", f"browser args must be switches (\"--name\" or \"--name=value\"), not {text[:60]!r}: "
                             "anything else is opened as another page; give the page as url or file")
         hit = next((b for b in BLOCKED_SWITCHES if name.replace("_", "-").startswith(b)), None)
         if hit:
-            raise ClipError(f"the browser switch {name!r} is not allowed: it would expose the DevTools port, replace "
+            raise UsageError.about("launch", f"the browser switch {name!r} is not allowed: it would expose the DevTools port, replace "
                             "the throwaway profile, start another program or write a file. "
                             "The launch tool sets the profile and the DevTools port itself (devtools=false turns the port off)")
         out.append(text)

@@ -8,6 +8,7 @@ import numpy as np
 from . import core, screen
 from .. import cdp, imaging, validate
 from ..clips import ClipError
+from ..errors import UsageError
 from ..platform import plat
 
 
@@ -24,7 +25,7 @@ def _clamp(box, w: int, h: int) -> list[int]:
     x, y, bw, bh = [int(round(v)) for v in validate.numbers(box, "region", 4, -1e7, 1e7)]
     x0, y0, x1, y1 = max(0, x), max(0, y), min(w, x + bw), min(h, y + bh)
     if x1 <= x0 or y1 <= y0:
-        raise ClipError(f"region {[x, y, bw, bh]} lies outside the {w}x{h} image")
+        raise UsageError.about("image", f"region {[x, y, bw, bh]} lies outside the {w}x{h} image")
     return [x0, y0, x1 - x0, y1 - y0]
 
 
@@ -49,7 +50,7 @@ def pick_region(img: np.ndarray, ref: dict, win: dict | None = None, anchors: di
     box = [0, 0, w, h]
     sb = None
     if not isinstance(ref, dict):
-        raise ClipError("an image reference is an object")
+        raise UsageError.about("image", "an image reference is an object")
     if ref.get("region") is not None:
         ref = {**ref, "region": validate.numbers(ref["region"], "region [x, y, w, h]", 4, -1e7, 1e7)}
     if scope:
@@ -69,7 +70,7 @@ def pick_region(img: np.ndarray, ref: dict, win: dict | None = None, anchors: di
         saved = (anchors or {}).get(name)
         if name in core.WINDOW_ANCHORS:
             if not win:
-                raise ClipError(f'anchor "{name}" needs a window: use it with a target, not a stored image')
+                raise UsageError.about("image", f'anchor "{name}" needs a window: use it with a target, not a stored image')
             if name == "window":
                 box = [0, 0, w, h]
             elif name == "client":
@@ -86,7 +87,7 @@ def pick_region(img: np.ndarray, ref: dict, win: dict | None = None, anchors: di
             fx, fy, fw, fh = core.GRID_ANCHORS[name]
             box = [base[0] + fx * base[2], base[1] + fy * base[3], fw * base[2], fh * base[3]]
         else:
-            raise ClipError(f"unknown anchor {name!r}; built in: {sorted(core.GRID_ANCHORS) + list(core.WINDOW_ANCHORS)}; "
+            raise UsageError.about("image", f"unknown anchor {name!r}; built in: {sorted(core.GRID_ANCHORS) + list(core.WINDOW_ANCHORS)}; "
                             f"regions named with pins: {sorted(anchors or {})}")
         info = {"by": "anchor", "anchor": name}
     elif sb:
@@ -98,11 +99,11 @@ def pick_region(img: np.ndarray, ref: dict, win: dict | None = None, anchors: di
     det = ref.get("detect")
     if det:
         if not isinstance(det, (str, dict)):
-            raise ClipError('detect is "regions", "changed" or {"mode", "index", "tol", "min_size", "merge_gap"}')
+            raise UsageError.about("image", 'detect is "regions", "changed" or {"mode", "index", "tol", "min_size", "merge_gap"}')
         det = {"mode": det} if isinstance(det, str) else dict(det)
         mode = det.get("mode", "regions")
         if mode not in ("regions", "changed"):
-            raise ClipError(f'detect mode is "regions" or "changed", not {mode!r}')
+            raise UsageError.about("image", f'detect mode is "regions" or "changed", not {mode!r}')
         x, y, bw, bh = box
         sub = img[y:y + bh, x:x + bw]
         if mode == "changed":
@@ -131,7 +132,7 @@ def pick_region(img: np.ndarray, ref: dict, win: dict | None = None, anchors: di
     trim = ref.get("trim")
     if trim:
         if trim is not True and not isinstance(trim, dict):
-            raise ClipError('trim is true or {"tol", "pad", "bg"}')
+            raise UsageError.about("image", 'trim is true or {"tol", "pad", "bg"}')
         t = {} if trim is True else dict(trim)
         x, y, bw, bh = box
         res = imaging.geometry.trim_box(img[y:y + bh, x:x + bw], _int(t, "tol", 8, 0, 255, "trim."),

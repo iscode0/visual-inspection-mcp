@@ -20,6 +20,7 @@ from pathlib import Path
 from . import browsers, config, policy, validate
 from .chromium import DEVTOOLS_FLAGS, THROTTLE_FLAGS, UNTHROTTLED
 from .clips import ClipError
+from .errors import UsageError
 from .platform import plat
 
 PROFILES = config.profiles_dir()       # throwaway browser profiles, one folder for each launch
@@ -111,9 +112,9 @@ def choose_placement(placement, size: tuple[int, int]) -> dict:
         try:
             parts = [float(t) if isinstance(t, str) else t for t in parts]
         except ValueError:
-            raise ClipError(f'placement "x,y,w,h" needs four numbers, not {placement!r}') from None
+            raise UsageError.about("launch", f'placement "x,y,w,h" needs four numbers, not {placement!r}') from None
         if len(parts) != 4:
-            raise ClipError(f'placement "x,y,w,h" needs four numbers, not {placement!r}')
+            raise UsageError.about("launch", f'placement "x,y,w,h" needs four numbers, not {placement!r}')
         v = [int(validate.number(parts[0], "placement x", -100000, 100000)),
              int(validate.number(parts[1], "placement y", -100000, 100000)),
              int(validate.number(parts[2], "placement width", 120, 32768)),
@@ -128,7 +129,7 @@ def choose_placement(placement, size: tuple[int, int]) -> dict:
         return {"mode": "monitor", "rect": _centred(m, w, h), "behind_foreground": True,
                 "why": f"centred on monitor {m['index']}"}
     if p not in ("auto", "free_space", "background"):
-        raise ClipError('placement must be "auto", "background", "free_space", "monitor:N" or "x,y,w,h"')
+        raise UsageError.about("launch", 'placement must be "auto", "background", "free_space", "monitor:N" or "x,y,w,h"')
     fg = plat.foreground_window()
     fg_mon = None
     if fg:
@@ -283,21 +284,21 @@ def launch(spec: dict, registry: dict) -> dict:
     """Start a program or open a URL / file in a browser, place its window, and register it for clean-up."""
     url, file, exe = spec.get("url"), spec.get("file"), spec.get("exe")
     if sum(v is not None for v in (url, file, exe)) != 1:
-        raise ClipError('give exactly one of "url", "file" or "exe"')
+        raise UsageError.about("launch", 'give exactly one of "url", "file" or "exe"')
     own_size = exe is not None and not spec.get("size")      # a program keeps the size it gives its window
     size = spec.get("size") or DEFAULT_SIZE
     if isinstance(size, (str, bytes)) or not hasattr(size, "__len__") or len(size) != 2:
-        raise ClipError("size is [width, height] in pixels, at least 120 each")
+        raise UsageError.about("launch", "size is [width, height] in pixels, at least 120 each")
     size = (validate.integer(size[0], "size width", 120, 32768), validate.integer(size[1], "size height", 120, 32768))
     timeout_s = validate.number(spec.get("timeout_s"), "timeout_s", 1, MAX_TIMEOUT_S, default=20.0, clamp=True)
     args = spec.get("args")
     if args is not None and (isinstance(args, (str, bytes)) or not hasattr(args, "__iter__")):
-        raise ClipError("args is a list of strings")
+        raise UsageError.about("launch", "args is a list of strings")
     devtools = bool(spec.get("devtools", True)) and policy.allowed("devtools")
     if exe is not None:
         policy.require("exe")
         if not isinstance(exe, str) or not exe.strip():
-            raise ClipError("exe is the path or name of a program")
+            raise UsageError.about("launch", "exe is the path or name of a program")
     elif file is not None:
         p = policy.path(file, "open")
         if not p.exists():

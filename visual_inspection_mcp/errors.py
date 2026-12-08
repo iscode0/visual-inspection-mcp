@@ -25,3 +25,17 @@ class MissingDependency(ClipError):
 
 class UnsupportedPlatform(ClipError):
     """The operating system has no backend yet (see PORTING.md)."""
+
+
+class UsageError(ClipError):
+    """The call itself is wrong: an option is missing, unknown or of the wrong shape, or does not go with
+    the action. The tool's answer ends with ``see help("<topic>")``; ``topic`` names the help topic when
+    it is not simply the tool (and action) that was called."""
+
+    topic = ""
+
+    @classmethod
+    def about(cls, topic: str, message: str) -> "UsageError":
+        e = cls(message)
+        e.topic = topic
+        return e

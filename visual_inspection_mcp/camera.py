@@ -11,6 +11,7 @@ import math
 import numpy as np
 
 from .clips import ClipError
+from .errors import UsageError
 
 STANDARD_VIEWS = {"front": (0, 0), "back": (180, 0), "left": (-90, 0), "right": (90, 0), "top": (0, 90),
                   "bottom": (0, -90), "three_quarter": (45, 30)}
@@ -26,7 +27,7 @@ def _axis(v, default: str):
         v = v.lower().strip()
         v = AXES.get(v if v[0] in "+-" else "+" + v)
         if v is None:
-            raise ClipError('an axis is "x", "y", "z" with an optional sign, or [x, y, z]')
+            raise UsageError.about("screenshot_batch.camera", 'an axis is "x", "y", "z" with an optional sign, or [x, y, z]')
     a = np.asarray(v, float)
     return a / np.linalg.norm(a)
 
@@ -60,14 +61,14 @@ def view_poses(views, bounds: dict, fov_deg: float = 35.0, margin: float = 1.1, 
         raise ClipError("the bounding box is empty")
     U, F = _axis(up, "y"), _axis(front, "+z")
     if abs(float(U @ F)) > 1e-6:
-        raise ClipError("up and front must be at right angles")
+        raise UsageError.about("screenshot_batch.camera", "up and front must be at right angles")
     R = np.cross(U, F)
     d = camera_distance(r, fov_deg, aspect, margin)
     wanted: list[tuple[str, float, float]] = []
     if isinstance(views, dict) and "turntable" in views:
         n = int(views["turntable"])
         if not 2 <= n <= 72:
-            raise ClipError("a turntable takes 2 to 72 angles")
+            raise UsageError.about("screenshot_batch.camera", "a turntable takes 2 to 72 angles")
         el = float(views.get("elevation_deg", elevation_deg))
         s0 = float(views.get("start_deg", 0))
         wanted = [(f"turn_{round(s0 + k * 360 / n):03d}", s0 + k * 360.0 / n, el) for k in range(n)]
@@ -77,7 +78,7 @@ def view_poses(views, bounds: dict, fov_deg: float = 35.0, margin: float = 1.1, 
         for v in ([views] if isinstance(views, (str, dict)) else views):
             if isinstance(v, str):
                 if v not in STANDARD_VIEWS:
-                    raise ClipError(f"unknown view {v!r}; standard views: {list(STANDARD_VIEWS)}")
+                    raise UsageError.about("screenshot_batch.camera", f"unknown view {v!r}; standard views: {list(STANDARD_VIEWS)}")
                 wanted.append((v, *STANDARD_VIEWS[v]))
             else:
                 wanted.append((str(v.get("name") or f"yaw{v.get('yaw_deg', 0):g}_pitch{v.get('pitch_deg', 0):g}"),

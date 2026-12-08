@@ -13,6 +13,7 @@ import numpy as np
 from . import aim, core, screen, viewport
 from .. import capture, policy, validate
 from ..clips import Clip, ClipError, DEFAULT_TTL_S, MIN_TTL_S, resolve_keyframe
+from ..errors import UsageError
 from ..platform import plat
 
 
@@ -125,7 +126,7 @@ def capture_still(ctx: core.Context, ref: dict) -> tuple[Clip, dict]:
                         **({"frame": ld.frame} if ld.frame is not None else {})},
                "origin": ld.origin, "region": ld.region, "images": {}}
         return new_capture(ctx, ld.img, src, keep, ttl), {"region": ld.region, "from": src["from"]}
-    raise ClipError("give a target (a window), a capture_id (with an optional keyframe for a video), or a path")
+    raise UsageError.about("image", "give a target (a window), a capture_id (with an optional keyframe for a video), or a path")
 
 
 def _file_stamp(p: Path) -> list | None:
@@ -173,7 +174,7 @@ def open_image(ctx: core.Context, ref) -> Loaded:
     if isinstance(ref, str):
         ref = {"capture_id": ref}
     if not isinstance(ref, dict):
-        raise ClipError('an image is {"capture_id": id} | {"target": {...}} | {"path": file}, with an optional region')
+        raise UsageError.about("image", 'an image is {"capture_id": id} | {"target": {...}} | {"path": file}, with an optional region')
     ref = normal_ref(ref)
     if ref.get("target"):
         clip, facts = capture_still(ctx, ref)
@@ -197,9 +198,9 @@ def open_image(ctx: core.Context, ref) -> Loaded:
         ref = {**{k: v for k, v in ref.items() if k != "path"}, "capture_id": cid}
     cid = ref.get("capture_id")
     if not cid:
-        raise ClipError('an image needs "capture_id", "target" or "path"')
+        raise UsageError.about("image", 'an image needs "capture_id", "target" or "path"')
     if ref.get("element") is not None:
-        raise ClipError('"element" needs a live window: capture it with screenshot (target and element) and use the '
+        raise UsageError.about("image", '"element" needs a live window: capture it with screenshot (target and element) and use the '
                         "capture_id it returns")
     clip = ctx.store.get(cid)
     frame = file = None
@@ -273,12 +274,12 @@ def region_ref(clip: Clip, ref: dict) -> tuple[dict, int]:
     try:
         rid = int(ref["region_id"])
     except (TypeError, ValueError):
-        raise ClipError("region_id is a number from inspect_layout") from None
+        raise UsageError.about("image", "region_id is a number from inspect_layout") from None
     reg = next((r for r in lay["regions"] if r["id"] == rid), None)
     if reg is None:
         raise ClipError(f"no region {rid} in the layout map of {clip.id}; it has: {sorted(r['id'] for r in lay['regions'])}")
     if ref.get("region") is not None:
-        raise ClipError('give "region" or "region_id", not both ("pad", "trim" and "detect" work with region_id)')
+        raise UsageError.about("image", 'give "region" or "region_id", not both ("pad", "trim" and "detect" work with region_id)')
     of = lay.get("of") or {}
     out = {k: v for k, v in ref.items() if k not in ("region_id", "region_view", "anchor")}
     for k in ("shot", "full"):

@@ -12,6 +12,7 @@ import numpy as np
 
 from . import analysis, config, inputs, motion, render, validate
 from .clips import Clip, ClipError, resolve_keyframe
+from .errors import UsageError
 
 MAX_POINTS = 120           # samples of each series returned inline; the full table goes to a CSV file
 MAX_BACK_BYTES = 1.2e9     # frames kept in memory to track backwards from a reference in mid-window
@@ -22,9 +23,9 @@ MAX_KYMO_FRAMES = 1040     # kymograph: frames sampled (twice the picture's rows
 
 def _window(clip: Clip, spec: dict, app: dict | None, k: int = 0) -> dict:
     if not isinstance(spec, dict):
-        raise ClipError("window must be an object: {region, keyframe, pre_ms, post_ms, ...}")
+        raise UsageError("window must be an object: {region, keyframe, pre_ms, post_ms, ...}")
     if spec.get("region") is None:
-        raise ClipError("track needs a region [x, y, w, h] (fractions of the frame) around the thing to follow")
+        raise UsageError("track needs a region [x, y, w, h] (fractions of the frame) around the thing to follow")
     return analysis.normalize_window(clip, {**spec, "expected": "any"}, k, app)
 
 
@@ -37,7 +38,7 @@ def _reference_frame(clip: Clip, w: dict, spec: dict, app: dict | None) -> int:
     elif ref in (None, "keyframe"):
         f = w["keyframe"]["frame"]
     else:
-        raise ClipError('reference must be "keyframe", "start" or a keyframe object such as {"video_s": 1.2}')
+        raise UsageError('reference must be "keyframe", "start" or a keyframe object such as {"video_s": 1.2}')
     return int(min(max(f, w["i0"]), w["i1"]))
 
 
@@ -126,16 +127,16 @@ def _trace_to_clip(clip: Clip, tr: dict, spec: dict, app: dict | None) -> np.nda
             return t + float(spec["offset_s"])
         sync = spec.get("sync")
         if not sync or "at" not in sync or "keyframe" not in sync:
-            raise ClipError('trace clock "app" needs offset_s (app time + offset_s = video seconds) or '
+            raise UsageError('trace clock "app" needs offset_s (app time + offset_s = video seconds) or '
                             'sync: {"at": <app time>, "keyframe": {...}} naming one moment on both clocks')
         at = float(sync["at"]) / (1000 if unit == "ms" else 1)
         return t + (resolve_keyframe(clip, sync["keyframe"], app)["video_s"] - at)
-    raise ClipError('trace.clock must be "video", "wall", "app" or "frame"')
+    raise UsageError('trace.clock must be "video", "wall", "app" or "frame"')
 
 
 def _trace(clip: Clip, tspec: dict, app, t, x, y, ok, idx):
     if not isinstance(tspec, dict) or not tspec.get("path"):
-        raise ClipError('trace needs {"path": file}: JSON lines or a JSON list, one row per app frame')
+        raise UsageError('trace needs {"path": file}: JSON lines or a JSON list, one row per app frame')
     try:
         tr = inputs.load_trace(tspec["path"], tspec)
     except (KeyError, ValueError, TypeError, OSError) as e:
@@ -205,10 +206,10 @@ def track(clip: Clip, spec: dict, event_log: dict | None = None) -> dict:
     box = w["region_px"]
     method = spec.get("method", "template")
     if method not in ("template", "flow"):
-        raise ClipError('method must be "template" or "flow"')
+        raise UsageError('method must be "template" or "flow"')
     rotation = bool(spec.get("rotation", False))
     if rotation and method == "flow":
-        raise ClipError('rotation: true needs method "template": optical flow ("flow") does not measure the '
+        raise UsageError('rotation: true needs method "template": optical flow ("flow") does not measure the '
                         "region's angle. Drop rotation, or use the template method")
     search_px = spec.get("search_px")
     if search_px is not None:
@@ -220,7 +221,7 @@ def track(clip: Clip, spec: dict, event_log: dict | None = None) -> dict:
     onion_frames = validate.integer(spec.get("onion_frames"), "onion_frames", 3, 16, default=8, clamp=True)
     for name in ("spring", "spectrum", "evenness"):
         if spec.get(name) is not None and not isinstance(spec[name], dict):
-            raise ClipError(f'{name} must be an object of options, not {spec[name]!r}')
+            raise UsageError(f'{name} must be an object of options, not {spec[name]!r}')
     spring_tol = validate.number((spec.get("spring") or {}).get("tolerance"), "spring.tolerance", 0.0001, 1, default=0.02)
     min_step = validate.number((spec.get("evenness") or {}).get("min_step_px"), "evenness.min_step_px", 0.001, 1000,
                                default=0.3)
@@ -233,7 +234,7 @@ def track(clip: Clip, spec: dict, event_log: dict | None = None) -> dict:
     if isinstance(rel, dict) and rel.get("region") is not None:
         rel_box = analysis.region_to_px(clip, rel["region"])
     elif rel not in (None, "background"):
-        raise ClipError('relative_to must be "background" or {"region": [x, y, w, h]}')
+        raise UsageError('relative_to must be "background" or {"region": [x, y, w, h]}')
 
     def make():
         trs = [motion.Tracker(box, rotation, method, search_px)]
@@ -493,11 +494,11 @@ def picture(clip: Clip, spec: dict, event_log: dict | None = None) -> dict:
     """kind "kymograph": sample a line on every frame of the window and stack the samples over time.
     kind "onion": composite N frames of a region with fading. See the tool docstring."""
     if not isinstance(spec, dict):
-        raise ClipError('spec must be an object: {"kind": "kymograph" | "onion", ...}')
+        raise UsageError('spec must be an object: {"kind": "kymograph" | "onion", ...}')
     app = analysis.load_event_log(clip, event_log) if event_log else None
     kind = spec.get("kind", "kymograph")
     if kind not in ("kymograph", "onion"):
-        raise ClipError('kind must be "kymograph" or "onion"')
+        raise UsageError('kind must be "kymograph" or "onion"')
     if not clip.n:
         raise analysis.no_frames(clip)
     w = analysis.normalize_window(clip, {**spec, "expected": "any"}, 0, app)
@@ -511,7 +512,7 @@ def picture(clip: Clip, spec: dict, event_log: dict | None = None) -> dict:
     markers = _markers(clip, w)
     for m in spec.get("markers") or []:
         if not isinstance(m, dict):
-            raise ClipError('each marker is {"ms": n, "label"} or {"keyframe": {...}, "label"}')
+            raise UsageError('each marker is {"ms": n, "label"} or {"keyframe": {...}, "label"}')
         if "ms" in m:
             markers.append({"ms": validate.number(m["ms"], "markers.ms"), "label": m.get("label", "")})
         elif "keyframe" in m:
@@ -520,7 +521,7 @@ def picture(clip: Clip, spec: dict, event_log: dict | None = None) -> dict:
     if kind == "kymograph":
         line = spec.get("line")
         if not isinstance(line, (list, tuple)) or len(line) != 4:
-            raise ClipError("kymograph needs line [x0, y0, x1, y1] as fractions of the frame (one end to the other)")
+            raise UsageError("kymograph needs line [x0, y0, x1, y1] as fractions of the frame (one end to the other)")
         line = validate.numbers(line, "line", 4, 0, 1)      # fractions: the line lies inside the frame
         p0 = np.array([line[0] * clip.width, line[1] * clip.height], float)
         p1 = np.array([line[2] * clip.width, line[3] * clip.height], float)
@@ -560,7 +561,7 @@ def picture(clip: Clip, spec: dict, event_log: dict | None = None) -> dict:
                                "repeated frame a flat step in the streak, an oscillation a wavy streak."}
     if kind == "onion":
         if spec.get("region") is None:
-            raise ClipError("onion needs a region [x, y, w, h] that covers the whole path of the moving thing")
+            raise UsageError("onion needs a region [x, y, w, h] that covers the whole path of the moving thing")
         x, y, rw, rh = w["region_px"]
         count = validate.integer(spec.get("frames"), "frames", 3, 16, default=8, clamp=True)
         max_side = validate.integer(spec.get("max_side"), "max_side", 64, render.MAX_SIDE, default=560, clamp=True)
@@ -575,4 +576,4 @@ def picture(clip: Clip, spec: dict, event_log: dict | None = None) -> dict:
                 "video_ms": [round(float(clip.t_video[f]) * 1000, 1) for f in pick],
                 "how_to_read": "the still background with each sampled frame's moving parts on top: earliest "
                                "faint, latest solid. Even spacing between ghosts means even speed."}
-    raise ClipError('kind must be "kymograph" or "onion"')
+    raise UsageError('kind must be "kymograph" or "onion"')

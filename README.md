@@ -93,6 +93,7 @@ The `env` block is optional. File paths a client passes must be inside the folde
 
 ## Tools
 
+<!-- tools: generated from helpdocs.py -->
 | Tool | What it does |
 |---|---|
 | `list_windows` | Lists the windows that can be captured. Can restore one or send it behind the others without activating it |
@@ -101,14 +102,14 @@ The `env` block is optional. File paths a client passes must be inside the folde
 | `status` | What is running and stored, which optional pieces are installed, the settings in force, recent errors, and the redacted log export |
 | `screenshot` | Captures a window, opens an image file or takes a video frame, whole or cropped |
 | `inspect_layout` | Splits a window into numbered regions, or lists page elements and desktop controls with their boxes |
+| `pins` | Named pins and regions, a working scope, the 3×3 grid, and screen coordinates |
 | `inspect_zoom` | Enlarges a small crop pixel for pixel, with a pixel grid and rulers |
 | `inspect_colour` | Eyedropper, dominant palette, distance to an intended palette, WCAG text contrast |
 | `inspect_geometry` | Positions, sizes, gaps and alignment of boxes, thin seams, and flicker |
 | `inspect_views` | Greyscale, colour-blind, mirrored, blurred and small-size views, or several captures on one sheet |
 | `compare_screenshots` | What changed between two screenshots, or how a capture differs from a mockup |
-| `pins` | Named pins and regions, a working scope, the 3×3 grid, and screen coordinates |
 | `screenshot_sequence` | A screenshot after each change you make, ending in a contact sheet |
-| `screenshot_batch` | The same in one call, when each change can be written as a hook |
+| `screenshot_batch` | A series of screenshots in one call, when each change can be written as a hook |
 | `record_video` | Records one window for a fixed time |
 | `recording` | Start and stop a recording yourself, keep a rolling replay buffer, set marks, post keys |
 | `import_video` | Opens an existing video file as a capture |
@@ -117,8 +118,10 @@ The `env` block is optional. File paths a client passes must be inside the folde
 | `compare_videos` | The same timing questions on two recordings, before and after a change |
 | `track_motion` | Follows a region through a recording: path, speed, spring fit, step evenness, wobble |
 | `motion_image` | A kymograph or an onion skin of a recording |
+| `help` | Explains a tool, one of its actions or a workflow: options, defaults, a worked example and common mistakes |
+<!-- /tools -->
 
-The descriptions the server sends to the client hold every argument. Three conventions run through all of them:
+The descriptions the server sends to the client hold every argument. `help` adds the detail on request: which options go with which action, good values, a worked example and common mistakes. `help()` lists the topics, and `help("pins.grid")` returns one. Three conventions run through all of them:
 
 - **A target** names a window: `{"launch": id}`, `{"handle": n}`, `{"title": "..."}` or `{"process": "..."}`.
 - **An image reference** names what to look at, and optionally a crop of it: `{"target": ...}` for a live frame, `{"path": "file.png"}`, or `{"capture_id": id}` for something stored.
@@ -128,7 +131,7 @@ Every stored capture has a `capture_id`. It is deleted 10 minutes after its last
 
 ## Examples
 
-Each line below is a tool name and its arguments. They were run as written against a small demo page; the ids are examples.
+Each line below is a tool name and its arguments. They were run as written against a small demo page; the ids are examples. `help("workflows.coarse_to_fine")` and the other workflow topics return the same steps.
 
 ### Coarse to fine
 
@@ -137,9 +140,9 @@ Take a cheap overview, then look closer without capturing again.
 ```text
 launch          {"file": "C:/work/demo/index.html", "size": [960, 680]}
 screenshot      {"image": {"target": {"launch": "l_806f9c"}}, "out": {"scale": 0.25}}
-screenshot      {"image": {"capture_id": "c_ad0de1f1", "region": [190, 130, 540, 90]}}
-inspect_zoom    {"image": {"capture_id": "c_ad0de1f1", "region": [217, 144, 28, 30]}, "factor": 12}
-inspect_colour  {"image": {"capture_id": "c_ad0de1f1", "region": [149, 110, 24, 25]}, "contrast": true}
+screenshot      {"image": {"capture_id": "c_ad0de1f1", "region": [24, 111, 520, 160]}}
+inspect_zoom    {"image": {"capture_id": "c_ad0de1f1", "region": [870, 34, 28, 30]}, "factor": 12}
+inspect_colour  {"image": {"capture_id": "c_ad0de1f1", "region": [201, 111, 185, 39]}, "contrast": true}
 ```
 
 The first `screenshot` stores the window at native size and returns a quarter-size picture that costs about 54 tokens. Regions are native pixels of the stored image, `[x, y, w, h]`. `inspect_zoom` shows single pixels:
@@ -150,7 +153,7 @@ The first `screenshot` stores the window at native size and returns a quarter-si
 
 ```text
 inspect_layout  {"image": {"target": {"launch": "l_806f9c"}}}
-screenshot      {"image": {"capture_id": "c_e65c8b60", "region_id": 17}}
+screenshot      {"image": {"capture_id": "c_e65c8b60", "region_id": 9}}
 ```
 
 ### A sequence you drive
@@ -190,7 +193,7 @@ screenshot_batch  {"target": {"launch": "l_806f9c"},
 recording      {"action": "start", "target": {"launch": "l_806f9c"}}
 recording      {"action": "mark", "id": "r_1", "name": "open"}
 recording      {"action": "stop", "id": "r_1"}
-video_frame    {"capture_id": "c_dc0f4feb", "keyframe": {"video_s": 2.0}, "region": [0.7, 0.55, 0.15, 0.07]}
+video_frame    {"capture_id": "c_dc0f4feb", "keyframe": {"video_s": 2.5}, "region": [0.67, 0.65, 0.18, 0.09]}
 analyze_video  {"capture_id": "c_dc0f4feb",
                 "windows": [{"id": "open", "question": "when does the drawer start to move?",
                              "expected": {"type": "motion", "pick": "first"},
@@ -198,7 +201,7 @@ analyze_video  {"capture_id": "c_dc0f4feb",
                              "region": [0.5, 0.1, 0.5, 0.85]}]}
 track_motion   {"capture_id": "c_dc0f4feb",
                 "window": {"keyframe": {"mark": "open"}, "pre_ms": 0, "post_ms": 1800,
-                           "region": [0.7, 0.55, 0.15, 0.07], "reference": {"video_s": 2.5}}}
+                           "region": [0.67, 0.65, 0.18, 0.09], "reference": {"video_s": 2.5}}}
 motion_image   {"capture_id": "c_dc0f4feb",
                 "spec": {"kind": "kymograph", "line": [0.5, 0.3, 1.0, 0.3],
                          "keyframe": {"mark": "open"}, "pre_ms": 200, "post_ms": 1600}}
@@ -237,14 +240,16 @@ When nothing in the app's structure names a place, find it by dividing the windo
 pins        {"action": "grid", "target": {"launch": "l_806f9c"}, "image": {"capture_id": "c_ad0de1f1"}}
 pins        {"action": "grid", "target": {"launch": "l_806f9c"}, "image": {"capture_id": "c_ad0de1f1"}, "cell": "3.3"}
 pins        {"action": "set", "target": {"launch": "l_806f9c"}, "image": {"capture_id": "c_ad0de1f1"},
-             "pins": {"add_packet": "3.3.7"}, "regions": {"table": {"box": [190, 100, 550, 380]}}}
-pins        {"action": "get", "target": {"launch": "l_806f9c"}, "names": ["add_packet", "table"], "out": {"picture": true}}
-screenshot  {"image": {"target": {"launch": "l_806f9c"}, "anchor": "table"}}
+             "pins": {"save": "3.3.8"}, "regions": {"table": {"box": [24, 111, 520, 160]}}}
+pins        {"action": "get", "target": {"launch": "l_806f9c"}, "names": ["save", "table"], "out": {"picture": true}}
+pins        {"action": "scope", "target": {"launch": "l_806f9c"}, "scope": "table"}
+screenshot  {"image": {"target": {"launch": "l_806f9c"}}}
+pins        {"action": "scope", "target": {"launch": "l_806f9c"}, "scope": ""}
 ```
 
 ![A window divided into nine numbered cells](docs/images/grid.png)
 
-Each `grid` call returns a picture of one cell with its nine sub-cells numbered, so `"3.3.7"` is cell 7 of cell 3 of cell 3. `get` returns every pin and region as window pixels and as `screen` pixels, which a clicking tool can use. A pin is a position in the window. It follows a resize, but it doesn't follow content that moves. Pins last for the session unless you save them with `action: "save"`.
+Each `grid` call returns a picture of one cell with its nine sub-cells numbered, so `"3.3.8"` is cell 8 of cell 3 of cell 3. `get` returns every pin and region as window pixels and as `screen` pixels, which a clicking tool can use. With a region as the `scope`, live captures of the window show only that region until the scope is cleared. A pin is a position in the window. It follows a resize, but it doesn't follow content that moves. Pins last for the session unless you save them with `action: "save"`.
 
 ### Clean up
 

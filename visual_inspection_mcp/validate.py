@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 
 from .clips import ClipError
+from .errors import UsageError
 
 
 def number(value, name: str, lo: float | None = None, hi: float | None = None, *, default=None,
@@ -19,24 +20,24 @@ def number(value, name: str, lo: float | None = None, hi: float | None = None, *
     """
     if value is None:
         if default is None:
-            raise ClipError(f"{name} is required")
+            raise UsageError(f"{name} is required")
         return default
     if isinstance(value, bool) or not isinstance(value, (int, float)) and not _numpy_number(value):
-        raise ClipError(f"{name} must be a number, not {value!r}")
+        raise UsageError(f"{name} must be a number, not {value!r}")
     v = float(value)
     if not math.isfinite(v):
-        raise ClipError(f"{name} must be a finite number, not {value!r}")
+        raise UsageError(f"{name} must be a finite number, not {value!r}")
     if integer:
         if v != int(v):
-            raise ClipError(f"{name} must be a whole number, not {value!r}")
+            raise UsageError(f"{name} must be a whole number, not {value!r}")
         v = int(v)
     if lo is not None and v < lo:
         if not clamp:
-            raise ClipError(f"{name} must be at least {lo:g}, not {value!r}")
+            raise UsageError(f"{name} must be at least {lo:g}, not {value!r}")
         v = type(v)(lo)
     if hi is not None and v > hi:
         if not clamp:
-            raise ClipError(f"{name} must be at most {hi:g}, not {value!r}")
+            raise UsageError(f"{name} must be at most {hi:g}, not {value!r}")
         v = type(v)(hi)
     return v
 
@@ -48,10 +49,10 @@ def integer(value, name: str, lo: int | None = None, hi: int | None = None, *, d
 def numbers(values, name: str, count: int | None = None, lo: float | None = None, hi: float | None = None) -> list[float]:
     """A list of finite numbers (``count`` of them when given), each checked like number()."""
     if isinstance(values, (str, bytes, dict)) or not hasattr(values, "__iter__"):
-        raise ClipError(f"{name} must be a list of numbers, not {values!r}")
+        raise UsageError(f"{name} must be a list of numbers, not {values!r}")
     out = [number(v, f"{name}[{i}]", lo, hi) for i, v in enumerate(values)]
     if count is not None and len(out) != count:
-        raise ClipError(f"{name} must hold {count} numbers, not {len(out)}")
+        raise UsageError(f"{name} must hold {count} numbers, not {len(out)}")
     return out
 
 

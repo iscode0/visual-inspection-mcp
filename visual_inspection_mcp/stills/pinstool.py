@@ -9,6 +9,7 @@ import numpy as np
 from . import core, screen, source
 from .. import config, imaging, pins as pinning
 from ..clips import ClipError
+from ..errors import UsageError
 from ..platform import plat
 
 
@@ -139,9 +140,9 @@ def _xy(value, what: str) -> tuple[float, float]:
     try:
         x, y = (float(v) for v in value)
     except (TypeError, ValueError):
-        raise ClipError(f"{what} is two numbers [x, y], not {value!r}") from None
+        raise UsageError(f"{what} is two numbers [x, y], not {value!r}") from None
     if not (np.isfinite(x) and np.isfinite(y)):
-        raise ClipError(f"{what} is two finite numbers, not {value!r}")
+        raise UsageError(f"{what} is two finite numbers, not {value!r}")
     return x, y
 
 
@@ -152,7 +153,7 @@ def _to_frame_xy(spec, ld: source.Loaded | None, win: dict, scope, view=None) ->
     if isinstance(spec, (str, list, tuple)):
         spec = {"at": spec}
     if not isinstance(spec, dict):
-        raise ClipError('a position is a grid path ("5.3.7"), [x, y] px, or {"at": [x, y] | path} | {"uv": [u, v]} | '
+        raise UsageError('a position is a grid path ("5.3.7"), [x, y] px, or {"at": [x, y] | path} | {"uv": [u, v]} | '
                         '{"frame_px": [x, y]}')
     if ld is not None:
         ox, oy = ld.base[0] + ld.origin[0], ld.base[1] + ld.origin[1]
@@ -171,7 +172,7 @@ def _to_frame_xy(spec, ld: source.Loaded | None, win: dict, scope, view=None) ->
         px, py = pinning.grid_path(at, [0, 0, w, h])["point"]
         return ox + px, oy + py
     if at is None or len(at) != 2:
-        raise ClipError('a position is a grid path ("5.3.7"), [x, y] px, or {"at": [x, y] | path} | {"uv": [u, v]} | '
+        raise UsageError('a position is a grid path ("5.3.7"), [x, y] px, or {"at": [x, y] | path} | {"uv": [u, v]} | '
                         '{"frame_px": [x, y]}')
     x, y = _xy(at, "a position")
     if view is not None and ld is not None:
@@ -195,7 +196,7 @@ def pins_tool(ctx: core.Context, action: str = "get", target: dict | None = None
     hwnd = None
     if action == "grid":
         if not image and not target:
-            raise ClipError("grid needs an image (a capture) or a target")
+            raise UsageError("grid needs an image (a capture) or a target")
         return grid_view(ctx, image or {"target": target}, cell, budget, scale, max_side)
     if image:
         ld = source.open_image(ctx, {"capture_id": image} if isinstance(image, str) else image)
@@ -216,7 +217,7 @@ def pins_tool(ctx: core.Context, action: str = "get", target: dict | None = None
             raise ClipError("this app has no pins, regions or settings to save")
         return pinning.save(ctx.marks, file, e)
     if win is None:
-        raise ClipError("give a target (a window) or an image (a capture of one)")
+        raise UsageError("give a target (a window) or an image (a capture of one)")
     place_win = ld.win if ld else win            # the window as it was where the positions were read
     if min(win["frame_size"]) < 1 or min(place_win["frame_size"]) < 1:
         raise ClipError(f"the window has no size ({list(win['frame_size'])}): nothing can be placed in it")
@@ -235,7 +236,7 @@ def pins_tool(ctx: core.Context, action: str = "get", target: dict | None = None
         made = []
         for kind, given in (("pins", pins), ("regions", regions)):
             if given is not None and not isinstance(given, dict):
-                raise ClipError(f"{kind} is an object {{name: ...}}, not {type(given).__name__}")
+                raise UsageError(f"{kind} is an object {{name: ...}}, not {type(given).__name__}")
         for name, spec in (pins or {}).items():
             name = pinning.check_name(name, "pin")
             mode = spec.get("anchor", "uv") if isinstance(spec, dict) else "uv"
@@ -245,15 +246,15 @@ def pins_tool(ctx: core.Context, action: str = "get", target: dict | None = None
         for name, spec in (regions or {}).items():
             name = pinning.check_name(name, "region")
             if not isinstance(spec, (str, list, dict)):
-                raise ClipError(f"region {name!r}: give a grid path, a box [x, y, w, h] or an object")
+                raise UsageError(f"region {name!r}: give a grid path, a box [x, y, w, h] or an object")
             spec = {"cell": spec} if isinstance(spec, str) else {"box": spec} if isinstance(spec, list) else dict(spec)
             mode = spec.get("anchor", "uv")
             if spec.get("pins"):
                 if not isinstance(spec["pins"], list):
-                    raise ClipError(f"region {name!r}: pins is a list of pin names")
+                    raise UsageError(f"region {name!r}: pins is a list of pin names")
                 miss = [p for p in spec["pins"] if p not in work["pins"]]
                 if miss or len(spec["pins"]) < 2:
-                    raise ClipError(f"region {name!r} needs two or more known pins; unknown: {miss}")
+                    raise UsageError(f"region {name!r} needs two or more known pins; unknown: {miss}")
                 work["regions"][name] = {"pins": [str(p) for p in spec["pins"]]}
             else:
                 if spec.get("corners"):
@@ -267,7 +268,7 @@ def pins_tool(ctx: core.Context, action: str = "get", target: dict | None = None
                     pts = [(b[0], b[1]), (b[0] + b[2], b[1] + b[3])]
                 elif spec.get("region_id") is not None:
                     if ld is None:
-                        raise ClipError("region_id needs the image (capture) whose layout map it is from")
+                        raise UsageError("region_id needs the image (capture) whose layout map it is from")
                     rr, _ = source.region_ref(ld.clip, {"region_id": spec["region_id"]})
                     b = rr["region"]
                     pts = [(ld.base[0] + b[0], ld.base[1] + b[1]), (ld.base[0] + b[0] + b[2], ld.base[1] + b[1] + b[3])]
@@ -277,15 +278,15 @@ def pins_tool(ctx: core.Context, action: str = "get", target: dict | None = None
                     except (TypeError, ValueError):
                         b = []
                     if len(b) != 4 or not all(np.isfinite(v) for v in b):
-                        raise ClipError("a region's box is four finite numbers [x, y, w, h]")
+                        raise UsageError("a region's box is four finite numbers [x, y, w, h]")
                     key = "at" if spec.get("box") is not None else "uv"
                     pts = [_to_frame_xy({key: b[:2]}, ld, place_win, sc, view),
                            _to_frame_xy({key: [b[0] + b[2], b[1] + b[3]]}, ld, place_win, sc, view)]
                 else:
-                    raise ClipError(f'region {name!r}: give "pins": [names], "box": [x, y, w, h], "uv": [u, v, w, h], '
+                    raise UsageError(f'region {name!r}: give "pins": [names], "box": [x, y, w, h], "uv": [u, v, w, h], '
                                     '"corners": [position, position], "cell": grid path, or "region_id"')
                 if len(pts) < 2:
-                    raise ClipError(f"region {name!r} needs two or more corners")
+                    raise UsageError(f"region {name!r} needs two or more corners")
                 ids = []
                 for k, (x, y) in enumerate(pts):
                     pn = f"{name}:{'ab'[k] if k < 2 else k}"
@@ -305,7 +306,7 @@ def pins_tool(ctx: core.Context, action: str = "get", target: dict | None = None
                         work["settings"][k] = v
             if scope:
                 if scope not in work["regions"]:
-                    raise ClipError(f"scope names a region; known: {sorted(work['regions'])}")
+                    raise UsageError(f"scope names a region; known: {sorted(work['regions'])}")
                 work["scope"] = scope
             for name in work["regions"]:                 # every region must still resolve before anything is kept
                 pinning.box_of(work, name, size0)
@@ -364,7 +365,7 @@ def pins_tool(ctx: core.Context, action: str = "get", target: dict | None = None
     if action == "scope":
         if scope:
             if scope not in e["regions"]:
-                raise ClipError(f"scope names a region; known: {sorted(e['regions'])}")
+                raise UsageError(f"scope names a region; known: {sorted(e['regions'])}")
             e["scope"] = scope
             b = pinning.box_of(e, scope, win["frame_size"])
             return {"action": "scope", "scope": scope, "frame_px": [pinning.tidy(v) for v in b],
@@ -374,7 +375,7 @@ def pins_tool(ctx: core.Context, action: str = "get", target: dict | None = None
                               'outside; clear with scope ""'}
         e["scope"] = None
         return {"action": "scope", "scope": None, "effect": "cleared: live captures show the whole window again"}
-    raise ClipError('action is "set", "get", "grid", "scope", "remove", "save" or "load"')
+    raise UsageError('action is "set", "get", "grid", "scope", "remove", "save" or "load"')
 
 
 def _pin_overlay(ctx: core.Context, e: dict, target, ld: source.Loaded | None, win: dict, budget, scale, max_side):

@@ -28,6 +28,7 @@ import numpy as np
 
 from . import config
 from .errors import ClipError
+from .errors import UsageError
 from .ffmpeg import last_line, need_tool, passthrough_args, run_tool
 from .platform import plat
 
@@ -122,7 +123,7 @@ def parse_wall(value, day_of: float | None = None) -> float:
     try:
         return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
     except ValueError as e:
-        raise ClipError(f"cannot parse wall-clock time {value!r}: use epoch, ISO 8601 or H:MM:SS.fff") from e
+        raise UsageError.about("keyframes", f"cannot parse wall-clock time {value!r}: use epoch, ISO 8601 or H:MM:SS.fff") from e
 
 
 class Clip:
@@ -305,7 +306,7 @@ def resolve_keyframe(clip: Clip, key: dict, app_events: dict | None = None) -> d
     {"app_event": "name", "occurrence": 0}  (needs an event log; see analysis.load_event_log)
     """
     if not isinstance(key, dict):
-        raise ClipError("keyframe must be an object such as {\"video_s\": 1.5}")
+        raise UsageError.about("keyframes", "keyframe must be an object such as {\"video_s\": 1.5}")
     base = None
     if "video_s" in key:
         t, base = float(key["video_s"]), "video"
@@ -317,7 +318,7 @@ def resolve_keyframe(clip: Clip, key: dict, app_events: dict | None = None) -> d
         t, base = clip.video_of_wall(clip.marks[key["mark"]]), "mark"
     elif "app_event" in key:
         if not app_events:
-            raise ClipError("keyframe uses app_event but no event_log was given")
+            raise UsageError.about("keyframes", "keyframe uses app_event but no event_log was given")
         hits = app_events["by_name"].get(key["app_event"], [])
         k = int(key.get("occurrence", 0))
         if k >= len(hits):
@@ -326,7 +327,7 @@ def resolve_keyframe(clip: Clip, key: dict, app_events: dict | None = None) -> d
         # without wall-clock times the event log was mapped straight onto video time
         t, base = (clip.video_of_wall(hits[k]) if clip.has_wall else hits[k]), "app_event"
     else:
-        raise ClipError("keyframe needs one of: video_s, wall, mark, app_event")
+        raise UsageError.about("keyframes", "keyframe needs one of: video_s, wall, mark, app_event")
     f = clip.frame_at(t)
     return {"time_base": base, "video_s": round(t, 4), "wall": iso(clip.wall_of_video(t)),
             "frame": f, "inside_clip": bool(-1e-6 <= t <= clip.duration + clip.nominal_interval)}
