@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "visual-inspection-mcp"
+version = "0.1.0"
+description = "An MCP server that lets AI agents see and measure what application windows show, as stills and video."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "The visual-inspection-mcp contributors" }]
+# Tested on Python 3.13 only. The code is written against 3.11, but nothing older than 3.13 was run.
+requires-python = ">=3.13"
+keywords = ["mcp", "model-context-protocol", "screenshot", "screen-recording", "ui-testing", "agents"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Environment :: Win32 (MS Windows)",
+    # Windows is the only backend today. The code outside visual_inspection_mcp/platform/ is OS independent
+    # (see PORTING.md); on another system the server starts and only the tools that work on files run.
+    "Operating System :: Microsoft :: Windows :: Windows 10",
+    "Operating System :: Microsoft :: Windows :: Windows 11",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Graphics :: Capture :: Screen Capture",
+    "Topic :: Multimedia :: Video :: Capture",
+    "Topic :: Software Development :: Testing",
+]
+# Lower bound: the oldest version the code is written against. Upper bound: the next major version.
+# Only the versions in brackets were run.
+dependencies = [
+    "numpy>=2.0,<3",                    # [2.5.5]
+    "opencv-python-headless>=4.9,<6",   # [5.1.0.95] headless: no GUI is used, and it leaves out Qt
+    "mcp>=2.0,<3",                      # [2.3.0] the MCP Python SDK
+    "anyio>=4,<5",                      # [4.16.0] already required by mcp; imported directly
+]
+
+# Each optional piece is looked for when the feature that needs it is used. Without one, that feature
+# answers with an error that names it, and status.features says what is missing.
+# FFmpeg and a Chromium-family browser are not Python packages: see the README.
+[project.optional-dependencies]
+capture = ["windows-capture>=2.0,<3 ; sys_platform == 'win32'"]   # [2.0.1] Windows Graphics Capture
+uia = ["comtypes>=1.4,<2 ; sys_platform == 'win32'"]              # [1.5.0] UI Automation
+wmi = ["pywin32>=306 ; sys_platform == 'win32'"]                  # [312] starting programs through WMI (mcp already pulls it in on Windows)
+all = ["visual-inspection-mcp[capture,uia,wmi]"]
+
+[project.scripts]
+visual-inspection-mcp = "visual_inspection_mcp.app:main"
+
+[tool.setuptools.packages.find]
+include = ["visual_inspection_mcp*"]

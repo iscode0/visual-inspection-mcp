@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Data folders (captures, browser profiles, logs), if VISUAL_INSPECTION_DATA_DIR points inside a checkout
+.clips/
+clips/
+profiles/
+launches/
+logs/
+*.log
+
+# Editors and the OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
