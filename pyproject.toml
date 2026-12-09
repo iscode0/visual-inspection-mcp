@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "visual-inspection-mcp"
-version = "0.3.0"
+version = "0.4.0"
 description = "MCP server for screenshots, screen recording and visual UI checks of app windows and headless web pages, for AI coding agents (Claude Code, Cursor, and any MCP client)."
 readme = "README.md"
 license = "MIT"

@@ -155,7 +155,7 @@ The `env` block is optional. File paths a client passes must be inside the folde
 | `record_video` | Records one window for a fixed time |
 | `recording` | Start and stop a recording yourself, keep a rolling replay buffer, set marks, post keys |
 | `import_video` | Opens an existing video file as a capture |
-| `video_frame` | Shows one frame of a video, or one live frame, to check the aim |
+| `video_frame` | Shows one frame of a video or a live window to check the aim, or several frames on one contact sheet |
 | `analyze_video` | When something appeared, flashed, changed, moved or froze, and for how long. Can assert an order |
 | `compare_videos` | The same timing questions on two recordings, before and after a change |
 | `track_motion` | Follows a region through a recording: path, speed, spring fit, step evenness, wobble |
@@ -250,6 +250,14 @@ motion_image   {"capture_id": "c_dc0f4feb",
                 "spec": {"kind": "kymograph", "line": [0.5, 0.3, 1.0, 0.3],
                          "keyframe": {"mark": "open"}, "pre_ms": 200, "post_ms": 1600}}
 ```
+
+Several moments of a recording fit on one labelled contact sheet, which costs far fewer tokens than one picture each:
+
+```text
+video_frame    {"capture_id": "c_dc0f4feb", "keyframes": [{"mark": "open", "label": "start"}, {"video_s": 1.0, "label": "moving"}, {"video_s": 2.5, "label": "end"}], "region": [0.5, 0.4, 0.5, 0.6]}
+```
+
+`inspect_views` with `items` does the same for any mix of screenshots and crops. When an agent pulls single frames or full-size screenshots again and again, the result carries a one-line `hint` pointing to these cheaper ways, once.
 
 Set the mark just before you trigger the thing you want to time, and stop the recording once it has finished. `record_video` does the same for a fixed `duration_s` in one call. In the video tools a region is given as fractions of the frame.
 

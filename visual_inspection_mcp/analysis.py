@@ -999,6 +999,61 @@ def preview_live(hwnd: int, region, folder) -> dict:
     return out
 
 
+MAX_SHEET_FRAMES = 36
+
+
+def frame_sheet(clip: Clip, keyframes, region, event_log: dict | None = None, budget: dict | None = None,
+                scale=None, max_side=None) -> dict:
+    """Several frames of a video on one labelled contact sheet, packed as inspect_views items packs pictures
+    (the same scale for all, inside the budget). keyframes: [keyframe, ...], each in any keyframe form with an
+    optional "label"; region (fractions of the frame) crops every frame the same way."""
+    from .stills import core as still_core       # the still tools' picture budget and packing (imported late: no cycle)
+    if not isinstance(keyframes, (list, tuple)) or not keyframes:
+        raise UsageError.about("video_frame", 'keyframes is a list such as [{"video_s": 1.0}, {"mark": "open", '
+                                              '"label": "open"}]')
+    if len(keyframes) > MAX_SHEET_FRAMES:
+        raise UsageError.about("video_frame", f"keyframes has {len(keyframes)} entries; at most {MAX_SHEET_FRAMES} "
+                                              "fit on one sheet (use analyze_video's filmstrip for a dense run)")
+    if not clip.n:
+        raise no_frames(clip)
+    app = load_event_log(clip, event_log) if event_log else None
+    rows = []
+    for k, kf in enumerate(keyframes):
+        if not isinstance(kf, dict):
+            raise UsageError.about("keyframes", f"keyframes[{k}] must be an object such as {{\"video_s\": 1.5}}")
+        label = kf.get("label")
+        if label is not None and not isinstance(label, (str, int, float)):
+            raise UsageError.about("video_frame", f"keyframes[{k}].label must be a short text")
+        res = resolve_keyframe(clip, {key: v for key, v in kf.items() if key != "label"}, app)
+        rows.append((None if label is None else str(label), res))
+    rp = region_to_px(clip, region)
+    imgs = decode_frames(clip, [r["frame"] for _, r in rows], rp)
+    tiles, frames = [], []
+    for label, kf in rows:
+        f = kf["frame"]
+        ms = float(clip.t_video[f]) * 1000
+        tiles.append({"img": imgs[f], "label": f"{label}  f{f} {ms:.0f} ms" if label else f"f{f}  {ms:.0f} ms"})
+        row = {"label": label, "frame": f, "frame_video_ms": round(ms, 1)}
+        if kf.get("clock_error_ms") is not None:
+            row["clock_error_ms"] = kf["clock_error_ms"]
+        if not kf["inside_clip"]:
+            row["note"] = "keyframe is outside the clip; showing the nearest frame"
+        frames.append(row)
+    o = still_core.Out(clip, budget, "frames", scale, max_side)
+    entry, lay = o.sheet("frames", tiles, f"{len(tiles)} frames of {clip.id} on one sheet, all at the same scale",
+                         [rp[:2]] * len(tiles))
+    for row, p in zip(frames, lay["items"]):
+        row.update(at=p["at"], shown_size=p["size"], to_native=p.get("to_native"))
+    out = {"capture_id": clip.id, "frames": frames,
+           "path": entry["path"] if entry else None, "size": entry["size"] if entry else None,
+           "tokens": entry["tokens"] if entry else 0, "scale": lay["scale"],
+           "tokens_if_viewed_separately": sum(render.approx_tokens(t["img"].shape[1], t["img"].shape[0]) for t in tiles),
+           "budget": o.budget()}
+    if region is not None:
+        out["region"] = {"px": list(rp), "share_of_frame": round(rp[2] * rp[3] / (clip.width * clip.height), 4)}
+    return out
+
+
 def make_preview(clip: Clip, keyframe: dict | None, region, event_log: dict | None = None) -> dict:
     app = load_event_log(clip, event_log) if event_log else None
     kf = resolve_keyframe(clip, keyframe, app) if keyframe else {"frame": 0, "video_s": 0.0, "time_base": "video",

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0
+
+### Cheaper to look, and easier to find out how
+
+- **`video_frame` with `keyframes`:** several moments of a video on one labelled contact sheet, within the picture budget, instead of one picture each. Each keyframe may carry a `label`, and `region` crops every frame the same way.
+- **Hints in results, only when they apply.** The third single frame from the same video within a few minutes, or the third full-size screenshot of the same window, gets a one-line `hint` pointing to the sheet or to a cheap overview first. Each hint is shown once, and never after the suggested option has been used.
+- **Shorter tool descriptions, with the same information reachable:**
+  - Each description now says what the tool does, when to use it rather than a neighbouring tool, the options a first call needs, and the cheaper path. `help("tool")` has everything else (every option is still covered there).
+  - The tool list costs about 6,500 tokens a session instead of about 11,300.
+  - The server instructions open with a short "cheapest way to look" list.
+- **Checked with agents:** in ten runs on test pages with known answers, the new descriptions used about 7% fewer tokens per task with the same accuracy, and agents found the contact sheet without being told.
+
+### Fixed
+
+- `screenshot_batch` pointed agents to the README for its `camera` and `timed` helpers. It now points to `help` topics, which an agent can read.
+
 ## 0.3.0
 
 ### Headless web pages, on any system

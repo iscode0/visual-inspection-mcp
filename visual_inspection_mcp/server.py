@@ -21,50 +21,48 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
 from . import analysis, camera, capture, config, features, launch as launcher, log as logs, policy, sequences
-from . import __version__, helpdocs, remote, stills, tracking, validate
+from . import __version__, helpdocs, hints, remote, stills, tracking, validate
 from .clips import ClipError, ClipStore, DEFAULT_TTL_S, HOME, clamp_ttl, iso
 from .clips import import_video as import_video_file
 from .errors import MissingDependency, TargetError, UsageError
 from .feeds import compare as feed_compare, endpoint as feed_endpoint, store as feeds
 from .platform import plat
 
-INSTRUCTIONS = """Use this when you need to see or check what an app shows, still or moving: take a
-screenshot of an app window, measure it (colours, sizes, gaps, alignment, contrast, what changed), record
-video of it and answer timing and motion questions frame by frame. Works on any window, an image file or
-a video file. No AI model inside: results are measurements plus small pictures (PNG paths) that you read.
+INSTRUCTIONS = """Use this when you need to see or check what an app shows, still or moving: take a screenshot of an app
+window, measure it (colours, sizes, gaps, alignment, contrast, what changed), record video of it and
+answer timing and motion questions. Works on any window, a headless page, an image file or a video file.
+No AI model inside: results are measurements plus small pictures (PNG paths) that you read.
 
-Target: launch (opens a URL, file or program without taking focus) or list_windows gives one:
-{"launch": id} | {"handle": n} | {"title": "..."} | {"process": "..."}. launch(url, headless=true) opens a
-page no desktop shows (the default where there is no desktop): same tools, exact pixels, keys and clicks.
-Screenshots: screenshot stores the window at native resolution and returns a small overview; look closer
-with {"capture_id", "region"}, which is cut from the stored capture and never captured again, so it shows
-the same moment. The inspect_* tools measure first and write a picture only when asked or when the picture
-is the point. inspect_layout numbers a window's regions; pins names places, drills down a 3x3 grid and
-gives screen px for clicking. screenshot_sequence takes a shot after each change you make;
-screenshot_batch does it in one call when every step is a hook.
-Video: record_video (or recording: start / stop, a replay buffer, marks, keys) -> video_frame to check
-the aim -> analyze_video, one window per question (when did it happen?) -> track_motion (how does it
-move?) and motion_image (kymograph, onion skin) -> compare_videos for before / after.
-Everything stored has a capture_id, is deleted 10 minutes after its last use unless kept, and survives a
-server restart inside that time. manage keeps or deletes captures and closes what launch opened.
-Pictures report size and tokens (about width x height / 750: an estimate, status.tokens has the formula).
-`out` on a tool bounds them: {"scale", "max_side", "picture", "budget": {"max_tokens", "max_images"}}.
+Cheapest way to look:
+- an overview first (out {"scale": 0.25}), then crops cut from the same stored capture ({"capture_id", "region"});
+- many pictures on one contact sheet (a collage or grid of frames or screenshots): inspect_views items,
+  video_frame keyframes, screenshot_sequence / screenshot_batch sheets, analyze_video filmstrips;
+- motion as one picture: motion_image (kymograph, onion skin), not many frames;
+- numbers before pictures: the inspect_* tools measure first and draw only when asked.
+
+Target: launch (a URL, file or program, without taking focus; headless=true: a page no desktop shows) or
+list_windows gives one: {"launch": id} | {"handle": n} | {"title": "..."} | {"process": "..."}.
+Stills: screenshot stores the window at native resolution; inspect_layout numbers its regions; pins names
+places and gives screen px for clicking; screenshot_sequence takes a shot after each change you make,
+screenshot_batch all in one call when every step is a hook.
+Video: record_video or recording -> video_frame to check the aim -> analyze_video (when did it happen?)
+-> track_motion (how does it move?) -> compare_videos (before / after). feed puts an app's own events and
+values on the same clock.
+Everything stored has a capture_id, is deleted 10 minutes after its last use unless kept (manage), and
+survives a server restart inside that time. Picture tokens are an estimate (about width x height / 750).
+`out` bounds pictures: {"scale", "max_side", "picture", "budget": {"max_tokens", "max_images"}}.
 Regions: [x, y, w, h]. Video tools take fractions of the captured window image (title bar and border
 included); screenshot tools take native px of the stored image, or fractions when every value is <= 1.
-Keyframes: {"video_s": 1.5} | {"wall": "13:10:31.8"} (or ISO 8601, epoch) | {"mark": name} |
-{"app_event": name} (with "feed": id, an events feed, or event_log).
-Feeds (feed, compare_feeds) put an app's own events and values, or a device's frames, on the same clock.
+Keyframes: {"video_s": 1.5} | {"wall": "13:10:31.8"} | {"mark": name} | {"app_event": name}.
 Frames arrive only when the window redraws: judge capture rate by capture_health.fps_active and
-idle_share. A covered Chromium window slows its own timers and rendering; capture_health says when that
-was possible.
-Automatic results are best-effort: boxes and verdicts found from pixels or from change (layout regions,
-detect, trim, seams, flicker, colour keys, change waits) carry `source` and a `verify` hint. If one looks
-off, use a manual method (pins, an explicit region, a grid path, app-structure sources) or look at the
-picture.
-Recommended pieces are separate installs (the intended setup is the [recommended] extra plus FFmpeg and a Chromium browser), found when used: status.features says which are there (FFmpeg, the
-capture backend, a browser, UI Automation) and how to install a missing one; a tool that needs one says so.
-The server's owner can switch capabilities off (shell and HTTP hooks and file paths outside its folders
-are off by default); a refused call says which setting applies, and status.policy lists them.
+idle_share; capture_health also says when a covered Chromium window may have slowed itself.
+Automatic results are best-effort: boxes and verdicts found from pixels or from change carry `source` and
+a `verify` hint. If one looks off, use a manual method (pins, an explicit region, a grid path,
+app-structure sources) or look at the picture.
+Recommended pieces (FFmpeg, a Chromium browser, UI Automation; the [recommended] extra) are separate
+installs: status.features says which are there and how to add one. The server's owner can switch
+capabilities off (shell and HTTP hooks and file paths outside its folders are off by default); a refused
+call names the setting, and status.policy lists them.
 Call help(topic) for details and worked examples; help() lists topics."""
 
 mcp = MCPServer("visual_inspection", instructions=INSTRUCTIONS, version=__version__)
@@ -264,17 +262,11 @@ def _switch(tool: str, value):
 
 @mcp.tool()
 async def list_windows(query: str = "", target: dict | None = None, action: str = "") -> dict:
-    """List the open app windows that can be captured, to choose a target. Optionally change one window.
+    """List the open app windows that can be captured, to pick a target. Optionally change one window.
 
-    query: case-insensitive substring of the title or process name. Headless pages the server opened are
-    listed too, with "headless": true, their url and viewport.
-    Each window: handle, title, process, rect (physical px), minimized, occluded_fraction, capturable_now,
-    display_refresh_hz, and notes (a covered Chromium window throttles itself; elevated; HDR monitor). Also
-    monitors and display_refresh_hz (the fastest monitor: the ceiling for a capture rate). A covered window
-    can still be captured; a minimized one cannot. Nothing is changed unless you give
-    target + action: "restore_no_focus" (un-minimize without activating), "send_to_back" (behind other
-    windows; it keeps rendering at full rate), "park_offscreen" (rarely useful: off-screen windows are
-    throttled to a few fps), "unpark". Returns {action, window}.
+    query: part of a title or process name. Headless pages the server opened are listed too.
+    target + action ("restore_no_focus", "send_to_back", ...) changes one window without activating it; a
+    minimized window can't be captured until restored. To open something new, use launch. help("list_windows").
     """
     def go():
         if action or target:
@@ -306,28 +298,12 @@ async def launch(url: str = "", file: str = "", exe: str = "", args: list[str] |
                  placement: str = "auto", size: list[int] | None = None, app_mode: bool = True,
                  query: str = "", wait_title: str = "", timeout_s: float = 20, devtools: bool = True,
                  headless: bool | None = None, dpr: float = 0) -> dict:
-    """Open an app, a file or a web page in a window to inspect, without disturbing the user: the window
-    never takes the focus and is placed out of the way.
+    """Open an app, a file or a web page in a window to inspect, without taking the focus or getting in
+    the user's way. Returns a target to pass to any tool.
 
-    One of: url (http, https, file, about or data), file (opened in the browser; `query` is appended,
-    e.g. "?demo"), exe (any program, with args).
-    A url or file opens in a Chromium-family browser found on the computer (Chrome, Chromium, Brave,
-    Vivaldi, Edge; status.features.browser says which, and how to choose) with a throwaway profile and
-    the flags that keep a covered page at full speed. args for it must be switches; those that expose the
-    DevTools port, change the profile or start programs are refused.
-    placement: "auto" (a monitor other than the foreground window's; with one monitor, beneath the
-      foreground window) | "background" | "free_space" | "monitor:N" | "x,y,w,h" (physical px).
-    size: [width, height] px (default 1100 x 820 for a page; a program keeps its own).
-    app_mode: no tabs or address bar. devtools: a DevTools port on 127.0.0.1 for element lookup, js hooks
-    and viewport checks (any local process can reach it while the browser is open); false = off.
-    headless: true = a page no desktop shows (no window, nothing to place, focus untouched); size is then
-      its viewport in CSS px (default 1280 x 800) and dpr its device pixel ratio (default 1). Omitted: the
-      server's VISUAL_INSPECTION_HEADLESS decides (auto: headless only where there is no desktop; always
-      headless in remote mode).
-    Returns {launch_id, target (pass it to any tool), handle, rect, placement, foreground_unchanged,
-    focus_was_taken_and_returned, browser, ...}; a headless page {launch_id, target, handle, headless,
-    viewport, rect, url, ...}. Close it with manage(action="close"); the server closes what it launched
-    when the session ends, or at its next start if it was killed.
+    One of: url, file, exe (+ args). headless=true: a page no desktop shows (exact pixels, keys and clicks).
+    placement ("auto" | "background" | "monitor:N" | ...) and size [w, h]: where and how big.
+    Close it with manage(action="close"). help("launch") for the browser, devtools and the rest.
     """
     def go():
         spec = {"args": args, "placement": placement, "size": size, "app_mode": app_mode, "query": query,
@@ -350,13 +326,8 @@ async def manage(action: str, id: str = "", everything: bool = False, include_ke
                  keep: bool | None = None, ttl_s: float | None = None) -> dict:
     """Close windows this server opened, delete stored captures, or keep them longer.
 
-    action "close": close what launch opened (id = launch_id, or everything=true): its windows, then its
-      processes, and the throwaway browser profile. Windows that launch did not open are never touched.
-    action "release": delete a capture now (id = capture_id: a screenshot, sequence or video with all its
-      pictures), or all with everything=true; kept ones only when named or with include_kept. An imported
-      file is never deleted.
-    action "keep": change a capture's retention (id = capture_id): keep=true stops auto-deletion, false
-      re-enables it; ttl_s = seconds it lives after its last use (30 s to 24 h).
+    action "close" (id: a launch_id, or everything=true) | "release" (id: a capture_id, or everything=true) |
+    "keep" (id; keep, ttl_s). Windows launch did not open are never touched. help("manage").
     """
     def go():
         _switch("manage", action)
@@ -385,17 +356,10 @@ async def manage(action: str, id: str = "", everything: bool = False, include_ke
 
 @mcp.tool()
 async def status(errors: int = 5, since: str = "", export: str = "") -> dict:
-    """What is running and stored, what is installed, and the log.
+    """What is running and stored, what is installed (features: FFmpeg, the capture backend, a browser),
+    the settings in force (policy) and recent errors from the log.
 
-    Returns recordings, launches, captures (with time left), defaults and limits, monitors,
-    features (each recommended piece, available or missing, with the reason and how to install it: FFmpeg,
-      ffprobe, the capture backend and what a fallback loses, the browser, UI Automation),
-    tokens (how picture costs are estimated), folders (where captures, profiles and logs are kept),
-    policy (capabilities the server's owner switched on or off, and the folders file paths may be in),
-    remote (remote mode over HTTP: port, hosts, base_url, sessions, recent refusals),
-    log {path, recent}: the last `errors` errors and warnings; every error a tool returns carries its
-      error_id. since: only later ones (seconds ago, ISO time or HH:MM:SS).
-    export: "hash" | "truncate" | "keep" writes a redacted copy of the log for a bug report (log.export).
+    errors / since: which log errors to show. export: a redacted copy of the log for a bug report. help("status").
     """
     def go():
         try:
@@ -492,34 +456,15 @@ sctx = stills.core.Context(store, launches, _resolve)
 @mcp.tool()
 async def screenshot(image: dict, viewport: str | dict = "", out: dict | None = None, keep: bool = False,
                      ttl_s: float = DEFAULT_TTL_S) -> dict:
-    """Capture a screenshot of an app window (or open an image file, or take a frame of a video), whole or
-    cropped. Stored as lossless PNG at native resolution; returns a capture_id and a picture to read.
+    """Take a screenshot of an app window (or open an image file, or a frame of a video), whole or
+    cropped. Stored at native resolution under a capture_id; read image.path to look.
 
-    image: an image reference, the same object in every screenshot and inspect tool. A source:
-      {"target": {"handle"} | {"title"} | {"process"} | {"launch": id}}: a live frame of that window;
-      {"path": "file.png"}: an image file (transparency is kept);
-      {"capture_id": id}: something stored. It is not captured again: a crop is cut from its native pixels,
-        so it shows the same moment (overview first, then look closer). "shot": label picks one shot of a
-        sequence; "full": true the whole window a crop came from; for a video, "keyframe" or "frame": n.
-    plus an optional crop (the first given wins; then pad, detect and trim apply inside it):
-      "region": [x, y, w, h] native px of the source, or fractions when every value is <= 1;
-        "region_view": the px were read off a smaller picture (its scale, or its to_native);
-      "region_id": n from inspect_layout;
-      "anchor": a region named with pins | "window" | "client" | "viewport" (a browser's page area) |
-        "titlebar" | a ninth ("top_left", "top", ..., "centre", ..., "bottom_right") | "top_half" ...;
-      "element" (live target only), from the app's structure: {"selector": css, "text", "index", "scroll"}
-        in a launched browser page, or {"name", "control_type", "automation_id", "class"} in a desktop app;
-      "detect": "regions" | "changed" | {"mode", "index", "tol", "min_size", "merge_gap"}: by pixels;
-      "trim": true: crop to the subject on a uniform background; "pad": px.
-      detect and trim are best-effort (region.source, region.verify): look before relying on them.
-    viewport: resize the real window first so its page or client area has this size, capture, put it
-      back: "mobile", "tablet", "laptop", "hd", "desktop", "WxH" or an aspect "16:9" (status lists them).
-      A headless page's viewport is set directly; image may then also say "full_page": true (the whole
-      document), and viewport may be {"width", "height", "dpr", "mobile"}.
-    out: {"scale": 0-1, "max_side": px}: a smaller picture for a cheap first look (the stored capture stays
-      native; to_native maps its px back); "budget": {"max_tokens": 2000, "max_images": 6}.
-    Returns {capture_id, size, tokens, region, window, screen (where the picture was on screen, physical
-    px), image {path, size, tokens, scale?, to_native?}, ...}. Read image.path to look.
+    image: {"target": {...}} (a live window) | {"path": file} | {"capture_id": id} (stored: never captured
+    again, so a crop shows the same moment), plus an optional crop: "region": [x, y, w, h] (native px, or
+    fractions when all <= 1), "anchor", "element", "region_id", or "detect" / "trim" (best-effort: verify).
+    Cheapest: out {"scale": 0.25} for an overview first, then crops of the same capture_id.
+    viewport: "mobile", "1280x720", ... for the shot. Several states: screenshot_sequence.
+    help("screenshot"), help("image").
     """
     def go():
         if not isinstance(image, dict):
@@ -528,7 +473,9 @@ async def screenshot(image: dict, viewport: str | dict = "", out: dict | None = 
         budget, scale, max_side, _ = _out(out)
         ref = {**image, **({"viewport": viewport} if viewport else {}), **({"keep": True} if keep else {}),
                "ttl_s": ttl_s}
-        return stills.measure.still(sctx, ref, budget, scale, max_side)
+        res = stills.measure.still(sctx, ref, budget, scale, max_side)
+        hints.after_screenshot(res, image, out)
+        return res
     return await _run(go)
 
 
@@ -536,26 +483,12 @@ async def screenshot(image: dict, viewport: str | dict = "", out: dict | None = 
 async def inspect_layout(image: dict, elements: dict | bool | None = None, changed: dict | bool | None = None,
                          previous: str = "", min_size: int = 24, max_regions: int = 40, screen: bool = False,
                          out: dict | None = None) -> dict:
-    """Map a window's layout: split it (or a region of a stored capture) into numbered regions in one call,
-    or list its page elements / desktop controls with their boxes. Facts only: you choose the region.
+    """Map a window's layout: number its regions (panels, page elements, desktop controls) on one
+    small picture, or list elements with their boxes. Facts only: you choose the region.
 
-    image: an image reference (see screenshot). {"target": ...} captures the window and reads the app's
-      structure too; a stored capture is mapped from its pixels.
-    Regions come from: window (frame, client, page area, title bar); cdp (page elements) or uia (desktop
-      controls), with name and role; image (separators and edges cut the picture into panels and blocks);
-      changed. image and changed regions are best-effort guesses from pixels (`verify`); the others are
-      read from the app.
-    changed: true (against the last capture of this window) | {"watch_ms": 400} | {"capture_id": id}: each
-      region gets change_share, so an animating view stands out.
-    previous: capture_id of an earlier map: the same things keep their ids and report moved [dx, dy].
-    min_size: smallest region side, px. screen: add each region's screen box. out.picture (default true):
-      the capture with the ids drawn on it, at out.scale / max_side (default 800).
-    elements: instead of a map, only list elements (numbers only; `image` must be {"target": ...}): true,
-      or {"selector": css, "text"} for a launched browser page, {"name", "control_type"} for a desktop
-      app, "via": "auto" | "cdp" | "uia", "limit": 60.
-    Returns {capture_id, regions [{id, px, source, name?, role?, parent?, change_share?}], image, ...} |
-    {via, count, elements [{i, px, ...}]}. Then {"capture_id", "region_id"} in any tool cuts that region
-    from this same capture.
+    image: an image reference (see screenshot); {"target"} also reads the app's structure. Then
+    {"capture_id", "region_id": n} in any tool cuts that region from the same capture. Regions found from
+    pixels or change are best-effort (verify). elements: true lists elements only. help("inspect_layout").
     """
     def go():
         budget, scale, max_side, picture = _out(out)
@@ -575,29 +508,13 @@ async def pins(action: str = "get", target: dict | None = None, image: dict | No
                regions: dict | None = None, names: list[str] | None = None, scope: str = "", cell: str = "",
                file: str = "", settings: dict | None = None, view: dict | float | None = None,
                out: dict | None = None) -> dict:
-    """Point at places in a window and keep them: named pins and regions, a working scope, a 3x3 drill-down
-    grid, and any position as screen px for clicking. Pins are positions relative to the window; nothing
-    is re-found by appearance.
+    """Point at places in a window and keep them: named pins and regions, a working scope, a 3x3
+    drill-down grid, and any position as screen px for clicking. Pins are positions relative to the
+    window; nothing is re-found by appearance.
 
-    target: the window. image: a capture of it (an image reference); positions are then in its px.
-    A position: [x, y] px (`view`: read off a smaller picture, its to_native or scale) | {"uv": [u, v]} |
-      {"frame_px": [x, y]} | a grid cell "5.3.7".
-    action:
-      "set": store pins {name: position | {"at" | "uv", "anchor"}} and regions {name: {"pins": [names]} |
-        {"box": [x, y, w, h]} | {"uv": [u, v, w, h]} | {"corners": [position, position]} | {"cell": "5.3"}
-        | {"region_id": n}}. anchor: how it follows a resize: "uv" (default) or a fixed offset from
-        "top-left" | "top-right" | "bottom-left" | "bottom-right" | "top" | "bottom" | "left" | "right".
-        Also scope, and settings {"scale", "max_side", "budget", "title"} (defaults for this app).
-      "get": pins and regions (all, or names) in every space: frame_px, window_uv, client_px, screen
-        (physical px), image_px. out.picture: true draws them on a small overview, the only check that
-        they sit right. pins / regions passed here are converted, not stored.
-      "grid": the cell at `cell` ("" = the whole image or scope) as a small picture with its 9 sub-cells
-        numbered 1-9 from the top-left, and its box in every space. Add a digit to go deeper; ".c"
-        recentres; a final "@u,v" is a point in the cell.
-      "scope": region `scope` becomes this window's working area ("" clears).
-      "remove": names (none = all).
-      "save" / "load": `file` (a .json file, or a folder). Nothing is saved unless you call save: ASK THE
-        USER FIRST, and follow the project's rules on where files go.
+    action "set" (pins, regions) | "get" (every coordinate space; out.picture draws them) | "grid" (cell
+    "5.3": one cell with its nine sub-cells numbered) | "scope" | "remove" | "save" / "load" (a file: ASK
+    THE USER FIRST). target: the window; image: a capture of it. help("pins").
     """
     def go():
         budget, scale, max_side, picture = _out(out)
@@ -610,14 +527,11 @@ async def pins(action: str = "get", target: dict | None = None, image: dict | No
 @mcp.tool()
 async def inspect_zoom(image: dict, factor: int = 0, grid: bool = True, rulers: bool = True,
                        out: dict | None = None) -> dict:
-    """Zoom into a small crop pixel for pixel (nearest neighbour, nothing smoothed), with a pixel grid and
-    rulers: for judging single pixels (borders, antialiasing, 1 px offsets).
+    """Zoom into a small crop pixel for pixel (no smoothing), with a pixel grid and rulers: for single
+    pixels (borders, antialiasing, 1 px offsets).
 
-    image: an image reference (see screenshot); crop to what you want enlarged.
-    factor: whole number up to 32; 0 = the largest that keeps the picture within about 640 px and the
-    budget (out.budget). Returns {capture_id, zoom, to_native, distinct_colours, pixels_hex (rows of hex,
-    for crops up to 144 px), image}. A crop too large to show pixel for pixel is refused with the size
-    that fits.
+    image: an image reference cropped to what to enlarge (see screenshot). factor: up to 32; 0 = the largest
+    that fits. help("inspect_zoom").
     """
     return await _run(lambda: stills.measure.zoom(sctx, image, factor, grid, rulers, _out(out)[0]))
 
@@ -629,19 +543,9 @@ async def inspect_colour(image: dict, points: list | None = None, palette: int =
     """Measure colour (color) in a screenshot: eyedropper, dominant palette, distance to the palette you
     meant (CIEDE2000), WCAG text contrast.
 
-    image: an image reference (see screenshot).
-    points: eyedropper positions in the crop: [x, y] (fractions when both <= 1) or {"at", "patch": 5,
-      "label"}.
-    palette: N = the N dominant colours and their share. merge_delta_e: colours closer than this count
-      as one.
-    targets: {"name": "#rrggbb"}: each found colour gets its nearest target and delta E; beyond
-      `tolerance` it is off_palette. Unreliable in a lit 3D view: use same.
-    same: [{"name", "at": [[x, y, w, h] | [x, y], ...]}]: places meant to be one colour, compared with
-      each other; or "auto": palette colours that are nearly, not quite, the same.
-    contrast: true = WCAG contrast of the text in the crop against its background, or {"fg", "bg": "#hex"
-      | [x, y]}. Colours picked automatically are a guess (contrast.verify): name them to be sure.
-    out.picture: also a swatch sheet. Returns hex, rgb, hsl, oklch per point; palette; *_against_targets;
-    contrast {ratio, wcag}; same {groups, all_match}.
+    image: an image reference (see screenshot). points [[x, y], ...]; palette: N; targets {"name": "#hex"};
+    same: places meant to be one colour; contrast: true. Colours it picks itself are a guess (contrast.verify):
+    name fg / bg to be sure. Numbers only unless out.picture. help("inspect_colour").
     """
     def go():
         budget, scale, max_side, picture = _out(out)
@@ -655,25 +559,12 @@ async def inspect_colour(image: dict, points: list | None = None, palette: int =
 async def inspect_geometry(image: dict, find: str = "boxes", boxes: list | None = None, options: dict | None = None,
                            grid: dict | None = None, colour: dict | str | None = None, seams: dict | None = None,
                            flicker: dict | bool | None = None, out: dict | None = None) -> dict:
-    """Measure layout in px: positions, sizes, gaps and alignment ("is this aligned?"), thin seams and
-    gaps between parts, and flicker (pixels that change while nothing should move).
+    """Measure layout in px: positions, sizes, gaps and alignment ("is this aligned?"), thin seams
+    between parts, and flicker (pixels that change while nothing should move).
 
-    image: an image reference (see screenshot).
-    find "boxes" (default): boxes are connected regions that differ from the background, or `boxes`
-      [[x, y, w, h], ...] you give (e.g. from inspect_layout), or with colour ("#rrggbb" or {"hex",
-      "hue_deg", "chroma", "lightness"}) the blobs near that colour, for lit 3D views.
-      options: {"tol": 12, "min_size": 3, "merge_gap": 0 (joins letters into words), "depth": 1, "bg":
-      "#hex", "near_px": 2 (edges or sizes that differ by 1..near_px are near-misses), "gap_tol": 0}.
-      grid: {"step": 8, "origin": [0, 0]} lists edges off the grid.
-      Returns boxes, alignment_near_misses, size_near_misses, rows / columns with gaps, uneven_spacing,
-      grid, edges. Boxes found from pixels or a colour key are best-effort (found.source, found.verify).
-    find "seams": lines 1 to max_width px wide. seams: {"max_width": 3, "min_length": 12, "min_contrast":
-      12, "polarity": "dark" | "light" | "both"}. Returns seams [{orientation, box, length, width, ...}].
-    find "flicker" (or flicker given): true or {"frames": 8, "interval_ms": 0, "threshold": 8,
-      "min_flips": 2}: frames of a live target, the shots of a sequence, or a video. Returns verdict
-      (stable | flicker | changed), flicker_share, regions.
-    Seams and flicker are best-effort pixel findings (source, verify): confirm with the picture.
-    out.picture: the crop with the findings marked. Coordinates are px of the crop.
+    image: an image reference (see screenshot). find "boxes" (default; or give boxes [[x, y, w, h], ...]) |
+    "seams" | "flicker". Findings from pixels are best-effort (source, verify); out.picture marks them.
+    help("inspect_geometry").
     """
     def go():
         budget, scale, max_side, picture = _out(out)
@@ -694,28 +585,21 @@ CONTEXT_VIEWS = ("scales", "backgrounds")
 async def inspect_views(image: dict | None = None, views: list[str] | None = None, items: list | None = None,
                         options: dict | None = None, separate: bool = False, include_original: bool = True,
                         out: dict | None = None) -> dict:
-    """See a screenshot differently, or several side by side, on one labelled sheet (a contact sheet),
-    with the numbers each view stands for.
+    """Put several screenshots or video frames side by side on one labelled contact sheet (a collage or
+    grid of pictures), or see one screenshot differently: greyscale, colour-blind, mirrored, squint, small.
 
-    image: an image reference (see screenshot), with views: any of "value" (lightness only), "deuteranopia",
-      "protanopia", "tritanopia" (or "cvd" for all three colour-blind views), "mirror", "squint" (blurred
-      and small: only the big shapes), "silhouette", "enhance" (levels stretched; labelled ENHANCED).
-      options: {"squint_strength", "enhance": "levels" | "clahe", "low_pct", "high_pct", "gamma", "tol",
-      "bg"}. separate: one file per view.
-    views ["scales"]: the crop at 1x, 0.5x, 0.25x and as a 64 px thumbnail, with how much survives
-      (ssim_against_full): does it still read small?
-    views ["backgrounds"]: an image file with transparency on light, dark and busy backgrounds, with alpha
-      statistics (fringes and halos).
-    items: instead of image, pack several image references into one sheet inside the budget; each may
-      carry "label" and "zoom": n. All get the same scale, so relative sizes stay true.
-    Returns {capture_id, numbers | scales | alpha | items, image {path, size, tokens}, sheet, budget}.
+    items: [image reference + "label"?, ...]: all at one scale inside out.budget, many pictures for about the
+    tokens of one. image + views: ["value", "cvd", "squint", ...], or ["scales"] / ["backgrounds"] alone.
+    help("inspect_views").
     """
     def go():
         budget, scale, max_side, _ = _out(out)
         if items is not None:
             if image or views:
                 raise UsageError("give items (a sheet of several pictures) or image + views, not both")
-            return stills.measure.sheet(sctx, items, budget, scale, max_side)
+            res = stills.measure.sheet(sctx, items, budget, scale, max_side)
+            hints.after_sheet()
+            return res
         _need(image, "image (or items)", "inspect_views")
         which = list(views or [])
         special = [v for v in which if v in CONTEXT_VIEWS]
@@ -732,18 +616,11 @@ async def compare_screenshots(a: dict, b: dict, mode: str = "before_after", outp
                               threshold: int = 4, align: str = "auto", reference_scale: float = 0,
                               opacity: float = 0.5, out: dict | None = None) -> dict:
     """Compare two screenshots: what changed between before and after, or how a capture differs from a
-    mockup or reference image. Numbers by default; pictures only for the outputs you name.
+    mockup or reference image. Numbers by default.
 
-    a, b: image references (see screenshot).
-    mode "before_after": the same framing at two moments (sizes must match). The changed area is found
-      from pixels above `threshold` (0-255): best-effort (difference.source, difference.verify).
-    mode "reference": a is the mockup, b the capture; they are aligned first (resized when the aspect
-      matches, searched for when a is smaller, shifted to a fraction of a pixel when sizes are equal).
-      reference_scale: reference px to image px. align "none" skips the shift.
-    outputs: any of "heatmap", "blink" (a and b as two files with identical framing), "overlay" (b at
-      `opacity` over a), "side_by_side"; cropped to the changed area plus a margin.
-    Returns {alignment, difference {identical, ssim, changed_share, changed_box, regions, delta_e_of_changed,
-    ...}, images, budget}.
+    a, b: image references (see screenshot). mode "before_after" (same framing) | "reference" (a is the
+    mockup; aligned first). outputs ["heatmap", "overlay", ...]: pictures. The changed area is best-effort
+    (difference.verify). help("compare_screenshots").
     """
     def go():
         budget, scale, max_side, _ = _out(out)
@@ -762,23 +639,9 @@ async def screenshot_sequence(action: str, target: dict | None = None, sequence_
     """Take a series of screenshots of one window while YOU change the app between shots; ends with one
     labelled contact sheet. The usual way to capture several states.
 
-    action "start" (target): opens a sequence, stores a baseline frame, returns sequence_id. defaults for
-      every shot: {"wait", "capture", "scale", "max_side", "settle_ms": 80, "timeout_ms": 3000, "keep",
-      "ttl_s"}. first_shot: a label: also store what is on screen now. Nothing is run in the app.
-    action "shot" (sequence_id, label): after you changed the app with your own tools, waits until the
-      window shows something new since the previous shot and holds still, then stores that frame.
-      wait: "change" (default) | {"change": "window" | "region", "timeout_ms", "settle_ms"} | {"ms": N} |
-        "none". After timeout_ms without a change the frame is stored with evidence "timeout".
-      hook: an action this tool runs first, as in screenshot_batch: {"key": "space"}, {"click": [x, y]}
-        (page px of a headless page), {"type": "js", "expression"}, ...
-      capture: this shot's crop, {"region" | "anchor" | "element" | "detect", "pad", "trim"} as in
-        screenshot (default: a browser's page area, else the client area; a pins scope applies).
-      A change wait is best-effort (source, verify): it cannot tell your change from another one.
-      Call shots one after another, never in parallel.
-    action "end" (sequence_id): every shot's evidence and, unless sheet=false, one sheet of all shots.
-    out: {"scale", "max_side"}: also a smaller view of the shot / a smaller sheet; "budget" for the sheet.
-    Each shot is {"capture_id", "shot": label} for screenshot and the inspect tools. The sequence is a
-    capture: each shot renews its 10 minutes.
+    action "start" (target) -> sequence_id | "shot" (sequence_id, label) after each change: waits for a new,
+    settled frame (best-effort: verify) | "end": the sheet. One shot at a time. When every change can be a
+    hook (js, key, click), screenshot_batch does it in one call. help("screenshot_sequence").
     """
     def go():
         budget, scale, max_side, _ = _out(out)
@@ -800,29 +663,13 @@ async def screenshot_batch(target: dict, steps: list | None = None, hook: dict |
                            settle_ms: float = 80, timeout_ms: float = 3000, camera: dict | None = None,
                            timed: dict | None = None, sheet: bool = True, out: dict | None = None,
                            keep: bool = False, ttl_s: float = DEFAULT_TTL_S) -> dict:
-    """Take a whole series of screenshots in one call, when each step's change can be written as a hook
-    (cheaper than screenshot_sequence). Nothing is run unless you pass a hook.
+    """Take a whole series of screenshots in one call, when each step's change can be written as a
+    hook; ends with one labelled contact sheet. Nothing is run unless you pass a hook.
 
-    steps: [{"label", "action"?, "wait"?, "capture"?}], in order.
-      action: a hook run before the shot: {"type": "js", "expression"} (a launched browser page; a promise
-        is awaited) | {"type": "viewport", "size": "mobile" | [w, h]} | {"type": "key", "key"} |
-        {"type": "click", "at": [x, y]} (page px of a headless page) | {"type": "shell", "command"} |
-        {"type": "http", "url", "method", "body"}. A step without one gets `hook`, with {field} replaced
-        by that field of the step ({label}, {json}): written as JSON in a js hook, inserted as is (not
-        quoted) in shell and http. Those two are off unless the server's owner allows them; the error
-        says how.
-      wait: "change" (default after an action) | "none" | {"ms": N} | {"change": "window", "timeout_ms",
-        "settle_ms"}. capture: the crop, as in screenshot_sequence.
-    Each shot reports evidence ("changed", "confirmed_unchanged", "changed_not_settled", "timeout",
-      "waited", "not_waited"). Change waits are best-effort (each shot's source, verify).
-    trim: crop every shot to the union of the subjects' boxes.
-    camera: helper that writes the steps for a 3D page exposing window.__capture.setCamera / getBounds:
-      {"views": "standard" | [names] | {"turntable": N}, "framing", "adapter"} (details in the README).
-    timed: pull frames at set times from a recording instead: {"at_s": [...], "start": hook, "angles",
-      "duration_s", "fps"} (details in the README).
-    sheet: all shots on one labelled picture inside out.budget.
-    Returns {capture_id, shots [{label, presented, evidence, shot, path, ...}], sheet, ...}. Each shot is
-    {"capture_id", "shot": label} for screenshot and the inspect tools.
+    steps: [{"label", "action": hook}]. A hook: {"type": "js", "expression"} | {"key": "space"} | {"click":
+    [x, y]} | {"type": "viewport", "size"} | shell / http (off by default). hook: for every step without
+    one ({label} filled in). Change waits are best-effort (verify). help("hooks"); for the camera and timed
+    helpers, help("screenshot_batch.camera") and help("screenshot_batch.timed").
     """
     def go():
         budget, scale, max_side, _ = _out(out)
@@ -844,18 +691,12 @@ async def screenshot_batch(target: dict, steps: list | None = None, hook: dict |
 @mcp.tool()
 async def record_video(target: dict, duration_s: float, fps: float = 0, max_width: int = 0,
                        keys: list[dict] | None = None, keep: bool = False, ttl_s: float = DEFAULT_TTL_S) -> dict:
-    """Record video of one app window for a fixed time (blocks until done) and return it as a capture to
+    """Record video of one app window for a fixed time (blocks until done) and store it as a capture to
     analyze. Only that window is captured, even when other windows cover it.
 
-    target: {"handle"} | {"title"} | {"process"} | {"launch": id}. A minimized window is refused.
-    duration_s: 0.2-120. fps: 0 = min(60, fastest display refresh); higher values are clamped to it.
-      Frames arrive only when the window redraws: read capture_health.fps_active and idle_share, not
-      frames / duration.
-    max_width: downscale to this width in px; 0 = native.
-    keys: [{"key": "space", "at_s": 1.0, "mark": "jump"}]: the key is posted to the window at that offset
-      (no focus change) and a mark with the send time is stored. Apps that poll raw input ignore it.
-    keep: never auto-delete. ttl_s: seconds it lives after its last use (default 600).
-    Returns {capture_id, frames, duration_s, size, marks, expires_in_s, capture_health}.
+    target, duration_s (0.2-120); fps: 0 = the display's rate; keys: [{"key", "at_s", "mark"}].
+    Then analyze_video (when?) or motion_image (the motion in one picture) before pulling frames;
+    video_frame keyframes puts several frames on one sheet. help("record_video").
     """
     def go():
         d = validate.number(duration_s, "duration_s", 0.2, capture.MAX_RECORD_S, clamp=True)
@@ -896,20 +737,9 @@ async def recording(action: str, target: dict | None = None, id: str = "", fps: 
     """Start and stop a video recording of a window yourself, keep a rolling replay buffer to catch
     something after it happened, and set marks or send keys while it runs.
 
-    action "start" (target; fps, max_width, keep, ttl_s as in record_video): returns recording_id at once.
-      It stops by itself after max_duration_s (default and cap 120) or when the window closes.
-    action "stop" (id): returns the capture, as record_video does. A buffer id: stops and discards it.
-    action "buffer_start" (target, seconds 1-60): keep the last `seconds` in memory, rolling (at most 1 GB;
-      it ends by itself after 30 minutes). Returns buffer_id.
-    action "buffer_save" (id; last_s: 0 = everything buffered): save it as a capture. The buffer keeps
-      rolling unless stop=true.
-    action "mark" (id, name): store a named mark at the current time; use it as keyframe {"mark": name}.
-    action "key" (id, key; name = the mark's name): post a key press to the window (no focus change) and
-      store a mark at the send time, to measure input-to-screen latency. key: "space", "enter", "tab",
-      "escape", arrows, "f1".."f12", or one character the keyboard types with a single key. Apps that
-      read raw input (many games) will not react. A headless page gets the key directly.
-    action "click" (id, at: [x, y] page px; name = the mark's name): a click in a headless page, with a
-      mark at the send time. Headless pages only.
+    action "start" (target) -> recording_id | "stop" (id) -> a capture | "buffer_start" (target, seconds) |
+    "buffer_save" (id) | "mark" (id, name) | "key" (id, key) | "click" (id, at; headless pages).
+    Then analyze_video or motion_image before pulling frames one by one. help("recording").
     """
     def go():
         _switch("recording", action)
@@ -981,30 +811,40 @@ async def recording(action: str, target: dict | None = None, id: str = "", fps: 
 
 @mcp.tool()
 async def import_video(path: str, wall_start: str = "", keep: bool = False) -> dict:
-    """Open an existing video file as a capture so it can be analyzed (the file is not copied or deleted).
-
-    Frame times come from the file's own timestamps (ffprobe). wall_start: wall-clock time of the first
-    frame (epoch or ISO 8601); without it wall-clock keyframes are unavailable. Returns a capture as
-    record_video does.
+    """Open an existing video file as a capture to analyze (not copied or deleted). wall_start: the
+    wall-clock time of its first frame, for {"wall"} keyframes. help("import_video").
     """
     return await _run(lambda: _clip_result(import_video_file(store, path, wall_start or None, keep)))
 
 
 @mcp.tool()
 async def video_frame(capture_id: str = "", target: dict | None = None, keyframe: dict | None = None,
-                      region: list[float] | None = None, event_log: dict | None = None) -> dict:
-    """Show one frame of a video, or one live frame of a window, to check the aim before analyzing. Cheap.
+                      keyframes: list[dict] | None = None, region: list[float] | None = None,
+                      event_log: dict | None = None, out: dict | None = None) -> dict:
+    """Show one frame of a video, or one live frame of a window, to check the aim before analyzing; or
+    several frames on one labelled contact sheet.
 
-    capture_id (+ keyframe; default the first frame), or target for a live frame (not stored).
-    region [x, y, w, h] (fractions of the frame) is outlined and also saved as a zoomed crop.
-    Returns {path, size, tokens, frame, frame_video_ms, region {px, share_of_frame, crop_path}}.
+    capture_id + keyframe ({"video_s": 1.5} | {"mark": name} | ...; default the first frame), or target for
+    a live frame. region [x, y, w, h] (fractions of the frame): outlined, plus a zoomed crop.
+    keyframes [{"video_s": 1, "label": "before"}, ...]: one sheet of those frames (region crops each), much
+    cheaper than a call per frame. Motion in one picture: motion_image. help("video_frame").
     """
     def go():
-        if capture_id:
-            return analysis.make_preview(store.get(capture_id), keyframe, region, event_log)
-        if not target:
+        if keyframes is not None:
+            if keyframe is not None:
+                raise UsageError("give keyframe (one frame) or keyframes (a sheet of several), not both")
+            if not capture_id:
+                raise UsageError("keyframes needs capture_id: a sheet is made from a stored video")
+            budget, scale, max_side, _ = _out(out)
+            res = analysis.frame_sheet(store.get(capture_id), keyframes, region, event_log, budget, scale, max_side)
+        elif capture_id:
+            res = analysis.make_preview(store.get(capture_id), keyframe, region, event_log)
+        elif not target:
             raise UsageError("give capture_id or target")
-        return analysis.preview_live(_resolve(target), region, LIVE)
+        else:
+            return analysis.preview_live(_resolve(target), region, LIVE)
+        hints.after_video_frame(res, capture_id, keyframes)
+        return res
     return await _run(go)
 
 
@@ -1014,29 +854,10 @@ async def analyze_video(capture_id: str, windows: list[dict] | None = None, orde
     """Answer timing questions about a recorded video: when did something appear, flash, change, move or
     freeze, and how long did it take? One window per question; every frame is measured.
 
-    windows: list of
-      {"id", "question": "does the red hit flash appear after the key press?",
-       "expected": {"type": "flash" (appears, then goes away) | "change" | "appear" | "disappear" (lasting)
-           | "motion" (3+ changing frames) | "any" | "freeze" (no change for min_duration_ms),
-         "colour": [255, 0, 0], "colour_tol": 60 (RGB the event must show; for flash / change / appear /
-           disappear), "min_duration_ms", "merge_gap_ms",
-         "pick": "only" (default: several candidates => ambiguous) | "first" | "last" | "nearest"},
-       "keyframe": {"video_s"} | {"wall"} | {"mark"} | {"app_event", "occurrence"}; omit = the whole video,
-       "offset_ms", "pre_ms": 500, "post_ms": 500 ("half_width_ms" sets both),
-       "region": [x, y, w, h] fractions of the frame (omit = whole frame),
-       "filmstrip": true, "every_nth": 1, "zoom", "strip_frames": 12, "cadence": false}
-    order: instead of windows, an assertion "A happens before B, and B starts min_gap_ms to max_gap_ms
-      after A": {"a": window, "b": window, "max_gap_ms", "min_gap_ms": 0}. Returns result: pass | fail |
-      inconclusive, gap_ms, gap_uncertainty_ms, marginal, a, b. Reusable as a regression check.
-    event_log: the app's own event log for {"app_event"} keyframes: {"path" (JSON list, {"events": [...]}
-      or JSON lines), "name_field", "time_field", "unit": "s" | "ms", "clock": "wall" | "app" (needs
-      "sync": {"event", "region", "expected"})}.
-    budget: {"max_filmstrips": 3, "max_frames": 36, "max_tokens": 8000}; cuts are in budget.degraded.
-    Returns {windows: [{verdict: found | not_found | ambiguous | capture_problem, reason, advice, event
-    {kind, onset_video_ms, offset_from_keyframe_ms, onset_uncertainty_ms, duration_ms, ...}, candidates,
-    timeline, filmstrip {path}}], capture_health, budget}. Unless found, advice lists concrete changes
-    (shift_window, widen_window, crop_tighter, move_region, raise_fps, change_expected, ...). Read
-    filmstrip.path to judge the content yourself.
+    windows: [{"question", "expected": {"type": "flash" | "change" | "appear" | "motion" | "freeze" | ...},
+    "keyframe", "pre_ms" / "post_ms" (500 each), "region" (fractions)}]; order: assert A before B instead.
+    Unless found, advice says what to change; read filmstrip.path to judge. HOW it moves: track_motion.
+    help("analyze_video.windows").
     """
     def go():
         clip = store.get(capture_id)
@@ -1055,11 +876,8 @@ async def compare_videos(a: str, b: str, windows: list[dict], event_log_a: dict 
     """Compare two videos (before and after a change) on the same timing questions, each aligned on its
     own keyframe.
 
-    a, b: capture_ids. windows: as in analyze_video. A window's "keyframe" is resolved in each video (use
-    a mark or app_event present in both); "keyframe_a" / "keyframe_b" override it. Without one the videos
-    are aligned on their starts.
-    Returns {windows: [{difference {verdicts, verdict_changed, onset_ms [a, b], onset_shift_ms,
-    duration_change_ms, shift_uncertainty_ms, summary}, filmstrip (top row a, bottom row b), a, b}]}.
+    a, b: capture_ids. windows: as in analyze_video; keyframe_a / keyframe_b override a window's keyframe.
+    help("compare_videos").
     """
     return await _run(lambda: analysis.compare(store.get(a), store.get(b), windows, event_log_a, event_log_b, budget))
 
@@ -1067,24 +885,12 @@ async def compare_videos(a: str, b: str, windows: list[dict], event_log_a: dict 
 @mcp.tool()
 async def track_motion(capture_id: str, window: dict, event_log: dict | None = None) -> dict:
     """Track how something moves in a video: follow one region through a time window and measure its path,
-    speed, spring (overshoot, settle time, damping), evenness of steps (stutter) and wobble.
-    analyze_video answers WHEN; this answers HOW.
+    speed, spring (overshoot, settle time), evenness of steps (stutter) and wobble. analyze_video answers
+    WHEN; this answers HOW.
 
-    window: the time fields of an analyze_video window (keyframe, offset_ms, pre_ms, post_ms), plus
-      "region": [x, y, w, h] REQUIRED: a tight box round the thing to follow, on the reference frame; it
-        needs visible edges or texture.
-      "reference": "keyframe" | "start" | {keyframe}: the frame the region is drawn on.
-      "method": "template" (default; sub-pixel) | "flow" (things that change shape; drifts).
-      "rotation": true also follows the in-plane angle (template only).
-      "relative_to": {"region": [...]} (a second tracked region) | "background" (subtract the pan).
-      "analyses": ["spring", "evenness", "spectrum"] (default all); "spring": {"tolerance", "axis"};
-        "spectrum": {"detrend_s", "min_amp_px"}.
-      "trace": compare the app's own positions with the pixels: {"path", "time_field", "x_field",
-        "y_field", "clock", "unit", "offset_s" | "sync", "scale", "offset", "tolerance_px", "max_lag_ms"}.
-      "plot": true, "filmstrip": true, "onion": false, "strip_frames": 8, "max_points": 120.
-    Returns {verdict: tracked | lost | no_motion | not_trackable | capture_problem, reason, advice, track,
-    motion, spring, evenness, spectrum, relative, trace, series, plot {path}, filmstrip {path}}. Positions
-    are the region's centre in px of the frame.
+    window: the time fields of an analyze_video window plus "region": [x, y, w, h] (REQUIRED, fractions: a
+    tight box round something with visible edges, drawn on the reference frame: the keyframe unless
+    "reference" says otherwise). Methods, analyses, app traces: help("track_motion").
     """
     return await _run(lambda: tracking.track(store.get(capture_id), window, event_log))
 
@@ -1092,16 +898,10 @@ async def track_motion(capture_id: str, window: dict, event_log: dict | None = N
 @mcp.tool()
 async def motion_image(capture_id: str, spec: dict, event_log: dict | None = None) -> dict:
     """Make one small picture that shows motion over time in a video: a kymograph or an onion skin.
-    Cheap to look at (a few hundred tokens).
+    Cheaper than many frames (a few hundred tokens).
 
-    spec: {"kind": "kymograph" | "onion", plus the time fields of an analyze_video window,
-      kymograph: "line": [x0, y0, x1, y1] fractions of the frame (lay it along the motion),
-        "thickness_px": 3, "markers": [{"ms", "label"} | {"keyframe", "label"}]. The line is sampled on
-        every frame and stacked, time running down: motion is a slanted streak, a repeated frame a flat
-        step, an oscillation a wave.
-      onion: "region": [x, y, w, h] covering the whole path, "frames": 8: frames laid over the still
-        background, earliest faint.}
-    Returns {verdict, kind, path, size, tokens, frames, ms_per_row, how_to_read}.
+    spec: {"kind": "kymograph", "line": [x0, y0, x1, y1] (fractions, along the motion)} | {"kind": "onion",
+    "region": [x, y, w, h]}, plus the time fields of an analyze_video window. help("motion_image").
     """
     return await _run(lambda: tracking.picture(store.get(capture_id), spec, event_log))
 
@@ -1112,13 +912,12 @@ async def motion_image(capture_id: str, spec: dict, event_log: dict | None = Non
 async def feed(action: str, id: str = "", kind: str = "", transport: dict | str = "",
                clock: dict | str = "", limits: dict | None = None, port: int = 0, last: int = 5,
                name: str = "", keep: bool = False, ttl_s: float = DEFAULT_TTL_S) -> dict:
-    """Bring an app's own events or values, or a device's frames, in as a feed: timestamped samples on this tool's
-    clock, lined up with captures.
+    """Bring an app's own events or values, or a device's frames, in as a feed: timestamped samples on this
+    tool's clock, lined up with captures.
 
-    action "open": kind "frames" | "audio" | "events" | "values"; transport "endpoint" (127.0.0.1; the owner must
-      allow "feeds") | {"file": path} | {"ffmpeg": [args]}; clock "arrival" | "sender"; limits, port, name, keep,
-      ttl_s. "status", "sample", "close" (frames become a video).
-    Use in keyframes {"app_event", "feed"}, track_motion trace {"feed"}, compare_feeds. help("feeds.protocol").
+    action "open" (kind "events" | "values" | "frames" | "audio"; transport "endpoint" | {"file"} |
+    {"ffmpeg"}) | "status" | "sample" | "close" (frames become a video). Use in keyframes {"app_event",
+    "feed"} and compare_feeds. help("feed"), help("feeds.protocol").
     """
     def go():
         _switch("feed", action)
@@ -1136,12 +935,11 @@ async def feed(action: str, id: str = "", kind: str = "", transport: dict | str 
 
 @mcp.tool()
 async def compare_feeds(a: dict, b: dict, options: dict | None = None, plot: bool = False) -> dict:
-    """Line two streams up on the shared clock: how they differ over time (bias, lag, rms, worst moments), e.g. an
-    app's values against a tracked position, events against detected changes. Facts, no verdict.
+    """Line two streams up on the shared clock: how they differ over time (bias, lag, rms, worst moments),
+    e.g. an app's values against a tracked position. Facts, no verdict.
 
-    a, b: {"feed": id, "field" | "event"} | {"track": {"capture_id", "window"}, "field"} | {"changes": {"capture_id",
-      "region"}} | {"frames": id}. options: {"scale", "offset", "fit", "max_lag_ms"}; plot. Differences inside the
-      clock error are flagged.
+    a, b: {"feed": id, "field" | "event"} | {"track": {...}, "field"} | {"changes": {...}} | {"frames": id}.
+    help("compare_feeds").
     """
     return await _run(lambda: feed_compare.compare(a, b, options, plot))
 
@@ -1151,8 +949,7 @@ async def help_topic(topic: str = "") -> str:
     """Explain a tool, one of its actions or a workflow: which options go together, defaults and good
     values, a worked example, common mistakes.
 
-    topic: "recording", "recording.start", "pins.grid", "workflows.coarse_to_fine", "coordinates", ...
-    Without one: the list of topics.
+    topic: "recording", "pins.grid", "workflows.coarse_to_fine", ...; without one, the list of topics.
     """
     return helpdocs.render(topic)
 

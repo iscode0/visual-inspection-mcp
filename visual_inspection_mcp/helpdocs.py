@@ -166,7 +166,8 @@ _t("image", "The image reference of screenshot and the inspect tools: a source (
 
 _t("out", "The `out` object: how large the returned pictures are, whether one is drawn, and the token budget",
    """The stored capture always stays at native resolution; out only bounds what is written for you
-   to read. A scaled picture reports to_native, which maps its px back.""",
+   to read. A scaled picture reports to_native, which maps its px back. Token counts are an estimate
+   (about width x height / 750); status.tokens has the formula in use.""",
    within=("screenshot", "out"),
    options=[
        ("out.scale", "above 0, at most 1. 0.2 to 0.3 gives an overview that costs a sixteenth or less of the tokens."),
@@ -449,7 +450,10 @@ _t("workflows.record_and_analyse", "Record a window, mark the moment, then ask w
 
 _t("list_windows", "Lists the windows that can be captured. Can restore one or send it behind the others without activating it",
    """With no arguments (or a query) it only lists. target + action changes one window and returns
-   {action, window}.""",
+   {action, window}. Each window: handle, title, process, rect (physical px), minimized,
+   occluded_fraction, capturable_now, display_refresh_hz and notes (a covered Chromium window throttles
+   itself; elevated; HDR monitor); also monitors, and display_refresh_hz of the fastest monitor (the
+   ceiling for a capture rate). A covered window can still be captured; a minimized one cannot.""",
    options=[
        ("query", "case-insensitive part of the title or process name. \"\" lists everything."),
        ("target", "the window to change (with action)."),
@@ -489,7 +493,15 @@ _t("list_windows.unpark", "Bring a parked window back to where it was",
 _t("launch", "Opens a URL, a file or a program in a window, out of the way and without taking the focus",
    """Give exactly one of url, file and exe. A url or file opens in a Chromium-family browser with a
    throwaway profile and the flags that keep a covered page at full speed, or with headless=true as a
-   page no desktop shows (help("headless")). The result's `target` goes straight into any other tool.""",
+   page no desktop shows (help("headless")). The result's `target` goes straight into any other tool.
+   The browser is the first Chromium-family one found (Chrome, Chromium, Brave, Vivaldi, then Edge);
+   status.features.browser says which, and VISUAL_INSPECTION_BROWSER chooses. Browser args that expose
+   the DevTools port, change the profile or start programs are refused. The DevTools port is on
+   127.0.0.1 only, but any local process can reach it while the browser is open (devtools=false turns it
+   off). Returns {launch_id, target, handle, rect, placement, foreground_unchanged,
+   focus_was_taken_and_returned, browser, ...}; a headless page {launch_id, target, handle, headless,
+   viewport, rect, url, ...}. The server closes what it launched when the session ends, or at its next
+   start if it was killed.""",
    options=[
        ("url", "http, https, file, about or data."),
        ("file", "a local file, opened in the browser. query is appended, e.g. \"?demo\"."),
@@ -569,6 +581,10 @@ _t("manage.keep", "Stop a capture from expiring, or change how long it lives aft
    related=["manage.release", "status"])
 
 _t("status", "What is running and stored, which recommended pieces are installed, the settings in force, recent errors, and the redacted log export",
+   """Returns recordings, launches, captures (with time left), defaults and limits, monitors, features
+   (each recommended piece: available or missing, the reason and how to install it), tokens (how picture
+   costs are estimated), folders, policy (capabilities switched on or off, and the folders file paths may
+   be in), remote, and log {path, recent}: every error a tool returns carries an error_id found here.""",
    options=[
        ("errors", "how many recent errors and warnings to list (default 5)."),
        ("since", "only later ones: seconds ago, an ISO time or HH:MM:SS."),
@@ -582,7 +598,9 @@ _t("status", "What is running and stored, which recommended pieces are installed
 
 _t("screenshot", "Captures a window, opens an image file or takes a video frame, whole or cropped",
    """Stores the source as lossless PNG at native resolution and returns a capture_id and one picture to
-   read. Called again with that capture_id it cuts a crop from the stored pixels and captures nothing.""",
+   read. Called again with that capture_id it cuts a crop from the stored pixels and captures nothing.
+   Returns {capture_id, size, tokens, region, window, screen (where the picture was on screen, physical
+   px), image {path, size, tokens, scale?, to_native?}, ...}: read image.path to look.""",
    options=[
        ("image", "the image reference: source and crop. See help(\"image\")."),
        ("viewport", "resize the real window first so its page or client area has this size, capture, put it back: "
@@ -773,7 +791,9 @@ _t("inspect_zoom", "Enlarges a small crop pixel for pixel, with a pixel grid and
    related=["image", "inspect_colour", "workflows.coarse_to_fine"])
 
 _t("inspect_colour", "Eyedropper, dominant palette, distance to an intended palette, WCAG text contrast",
-   "Ask for at least one of points, palette, targets, contrast and same. Numbers only unless out.picture.",
+   """Ask for at least one of points, palette, targets, contrast and same. Numbers only unless
+   out.picture. Returns hex, rgb, hsl and oklch for each point; palette; *_against_targets; contrast
+   {ratio, wcag}; same {groups, all_match}.""",
    options=[
        ("image", "crop to the part you mean; the palette and contrast are of the crop."),
        ("points", "[[x, y], ...] in px of the crop (fractions when both <= 1), or {\"at\", \"patch\": 5, \"label\"}."),
@@ -904,7 +924,11 @@ _t("inspect_views.backgrounds", "An image with transparency on light, dark and b
    mistakes=["A window capture has no transparency and is refused: give the image file by path."],
    related=["inspect_views", "image"])
 
-_t("inspect_views.items", "Pack several captures or crops into one labelled sheet, all at the same scale",
+_t("inspect_views.items", "Pack several captures, crops or video frames into one labelled contact sheet (a collage), all at one scale",
+   """Many pictures for about the tokens of one: any image references, mixed (stills, shots of a
+   sequence, frames of a video with "keyframe"). For frames of one video, video_frame with keyframes
+   does the same in one call. Returns items [{label, capture_id, at, shown_size, scale, to_native}],
+   tokens_if_viewed_separately, and image {path, size, tokens}.""",
    options=[
        ("items", "[image reference, ...]; each may carry \"label\" and \"zoom\": n."),
        ("out", "out.budget {\"max_tokens\", \"max_images\"} bounds the sheet; out.max_side its size."),
@@ -913,7 +937,7 @@ _t("inspect_views.items", "Pack several captures or crops into one labelled shee
                       {"capture_id": STILL, "region": [877, 40, 59, 38], "label": "save", "zoom": 2}]},
    mistakes=["Giving image or views as well: items replaces them.",
              "All items share one scale so relative sizes stay true: one very large item makes the others small."],
-   related=["inspect_views", "image", "out"])
+   related=["inspect_views", "image", "out", "video_frame"])
 
 _t("compare_screenshots", "What changed between two screenshots, or how a capture differs from a mockup",
    options=[
@@ -924,6 +948,8 @@ _t("compare_screenshots", "What changed between two screenshots, or how a captur
        ("out", "bounds those pictures."),
    ],
    example={"a": {"capture_id": STILL}, "b": {"target": WIN}},
+   about="""Returns {alignment, difference {identical, ssim, changed_share, changed_box, regions,
+   delta_e_of_changed, source, verify, ...}, images, budget}. The changed area is best-effort.""",
    mistakes=["Numbers come first; name `outputs` only when you need to see the difference."],
    related=["compare_screenshots.before_after", "compare_screenshots.reference", "image"])
 
@@ -1114,7 +1140,10 @@ _t("screenshot_batch.timed", "Record the window and pull the frames nearest to s
 # ------------------------------------------------------------------ video
 
 _t("record_video", "Records one window for a fixed time",
-   "Blocks until done and returns the capture. Only that window is recorded, even when others cover it.",
+   """Blocks until done and returns the capture: {capture_id, frames, duration_s, size, marks,
+   expires_in_s, capture_health, keys_sent?}. Only that window is recorded, even when others cover it.
+   Then analyze_video (when?) or motion_image (the motion in one picture); video_frame with keyframes
+   puts several frames on one sheet.""",
    options=[
        ("target", "required. A minimized window is refused."),
        ("duration_s", "required: 0.2 to 120. Leave a second after the thing you want to see."),
@@ -1188,6 +1217,7 @@ _t("recording.buffer_start", "Keep the last seconds of a window in memory, rolli
    related=["recording.buffer_save", "recording.mark"])
 
 _t("recording.buffer_save", "Save what the replay buffer holds as a capture",
+   "Returns the capture, as record_video does, plus buffer_still_running.",
    options=[
        ("id", "required: the buffer_id."),
        ("last_s", "only the last N seconds; 0 (default) = everything buffered."),
@@ -1252,21 +1282,39 @@ _t("import_video", "Opens an existing video file as a capture",
    mistakes=["Needs ffprobe (FFmpeg). A file with variable or missing timestamps may be refused, with the reason."],
    related=["analyze_video", "keyframes", "security"])
 
-_t("video_frame", "Shows one frame of a video, or one live frame, to check the aim",
-   "Cheap. Use it before analyze_video or track_motion to see that a region is on the thing.",
+_t("video_frame", "Shows one frame of a video or a live window to check the aim, or several frames on one contact sheet",
+   """Cheap. Use it before analyze_video or track_motion to see that a region is on the thing. One
+   keyframe returns the whole frame with the region outlined (path) and a zoomed crop of the region
+   (region.crop_path). keyframes returns one labelled sheet of several frames, packed like inspect_views
+   items (all at the same scale, inside out.budget): one picture instead of one call and one picture per
+   frame. It works on recordings, imported videos and closed frames feeds. Each frame of the sheet
+   reports frame, frame_video_ms, its place on the sheet (at, shown_size) and to_native (sheet px back
+   to frame px); the sheet reports path, size and tokens. To see motion rather than moments,
+   motion_image makes one picture of it; to find when something happened, analyze_video.""",
    options=[
        ("capture_id", "a video (with keyframe; default the first frame)."),
-       ("target", "instead: one live frame of a window, not stored."),
+       ("target", "instead: one live frame of a window, not stored (one frame only)."),
        ("keyframe", "the moment: see help(\"keyframes\")."),
-       ("region", "[x, y, w, h] as fractions of the frame: outlined, and also saved as a zoomed crop."),
+       ("keyframes", "instead of keyframe: a list of moments, each any keyframe form plus an optional \"label\", "
+                     "e.g. [{\"video_s\": 0.5, \"label\": \"before\"}, {\"mark\": \"open\"}]. Up to 36. Returns one "
+                     "sheet: path, size, tokens, and frames [{label, frame, frame_video_ms, at, shown_size, to_native}]."),
+       ("region", "[x, y, w, h] as fractions of the frame. One frame: outlined, and also saved as a zoomed crop. "
+                  "keyframes: every frame is cropped to it, the same way."),
        ("event_log", "for {\"app_event\"} keyframes."),
+       ("out", "with keyframes: {\"budget\": {\"max_tokens\": 2000}} (the default) bounds the sheet; \"scale\" or "
+               "\"max_side\" make the frames smaller still. Ignored for one frame."),
    ],
-   example={"capture_id": VIDEO, "keyframe": {"video_s": 2.5}, "region": [0.67, 0.65, 0.18, 0.09]},
+   example={"capture_id": VIDEO, "keyframes": [{"mark": "open", "label": "start"}, {"video_s": 1.0, "label": "moving"},
+                                               {"video_s": 2.5, "label": "end"}],
+            "region": [0.5, 0.4, 0.5, 0.6]},
    mistakes=[
        "A region in px: this is a video tool, so fractions of the frame (title bar and border included).",
-       "Giving neither capture_id nor target.",
+       "Giving neither capture_id nor target; keyframes with target (a sheet needs a stored video).",
+       "Calling video_frame once per frame to compare moments: keyframes puts them on one sheet, in one call "
+       "and inside one budget.",
+       "keyframe and keyframes together are refused: one frame, or a sheet.",
    ],
-   related=["keyframes", "analyze_video.windows", "track_motion", "coordinates"])
+   related=["keyframes", "inspect_views.items", "motion_image", "analyze_video.windows", "track_motion", "coordinates"])
 
 _t("analyze_video", "When something appeared, flashed, changed, moved or froze, and for how long. Can assert an order",
    options=[
@@ -1293,10 +1341,13 @@ _t("analyze_video.windows", "Ask timing questions: each window is a time span, a
                    "\"expected\": {\"type\": \"flash\" (appears, then goes) | \"change\" | \"appear\" | \"disappear\" | "
                    "\"motion\" (3+ changing frames) | \"freeze\" | \"any\", \"colour\": [r, g, b], \"colour_tol\": 60, "
                    "\"min_duration_ms\", \"merge_gap_ms\", \"pick\": \"only\" (default) | \"first\" | \"last\" | \"nearest\"}, "
-                   "\"keyframe\" (omit = the whole video), \"offset_ms\", \"pre_ms\": 500, \"post_ms\": 500, "
+                   "\"keyframe\" (omit = the whole video), \"offset_ms\", \"pre_ms\": 500, \"post_ms\": 500 "
+                   "(\"half_width_ms\" sets both), "
                    "\"region\": [x, y, w, h] fractions, \"filmstrip\": true, \"every_nth\": 1, \"zoom\", "
                    "\"strip_frames\": 12, \"cadence\": false}]."),
-       ("event_log", "{\"path\", \"name_field\", \"time_field\", \"unit\": \"s\" | \"ms\", \"clock\": \"wall\" | \"app\"}."),
+       ("event_log", "{\"path\" (a JSON list, {\"events\": [...]} or JSON lines), \"name_field\", \"time_field\", "
+                     "\"unit\": \"s\" | \"ms\", \"clock\": \"wall\" | \"app\" (needs \"sync\": {\"event\", \"region\", "
+                     "\"expected\"})}; or {\"feed\": id}, an events feed."),
        ("budget", "cuts are listed in budget.degraded."),
    ],
    example={"capture_id": VIDEO, "windows": [{"id": "open", "question": "when does the drawer start to move?",
@@ -1332,6 +1383,8 @@ _t("analyze_video.order", "Assert that A happens before B, optionally within a g
    related=["analyze_video.windows", "compare_videos"])
 
 _t("compare_videos", "The same timing questions on two recordings, before and after a change",
+   """Returns {windows: [{difference {verdicts, verdict_changed, onset_ms [a, b], onset_shift_ms,
+   duration_change_ms, shift_uncertainty_ms, summary}, filmstrip (top row a, bottom row b), a, b}]}.""",
    options=[
        ("a", "capture_id of the first video."), ("b", "capture_id of the second."),
        ("windows", "as in analyze_video.windows. \"keyframe\" is resolved in each video (use a mark present in "
@@ -1358,7 +1411,10 @@ _t("track_motion", "Follows a region through a recording: path, speed, spring fi
                   "frame, with visible edges or texture; \"reference\": \"keyframe\" (default) | \"start\" | {keyframe}; "
                   "\"method\": \"template\" (default, sub-pixel) | \"flow\" (things that change shape); "
                   "\"rotation\": true; \"relative_to\": {\"region\": [...]} | \"background\"; "
-                  "\"analyses\": [\"spring\", \"evenness\", \"spectrum\"]; \"trace\": {\"path\", ...} or "
+                  "\"analyses\": [\"spring\", \"evenness\", \"spectrum\"] (default all), \"spring\": {\"tolerance\", "
+                  "\"axis\"}, \"spectrum\": {\"detrend_s\", \"min_amp_px\"}; \"trace\": the app's own positions, "
+                  "{\"path\", \"time_field\", \"x_field\", \"y_field\", \"clock\", \"unit\", \"offset_s\" | \"sync\", "
+                  "\"scale\", \"offset\", \"tolerance_px\", \"max_lag_ms\"} or "
                   "{\"feed\": id, \"x_field\", \"y_field\"} (a values feed, already on the shared clock); "
                   "\"plot\": true, \"filmstrip\": true, \"onion\": false, \"strip_frames\": 8, \"max_points\": 120}."),
        ("event_log", "for {\"app_event\"} keyframes."),
@@ -1575,7 +1631,11 @@ curl, one event (clock "arrival"):
 _t("help", "Explains a tool, one of its actions or a workflow: options, defaults, a worked example and common mistakes",
    """help() lists the topics. A topic is a tool ("recording"), a tool and an action
    ("recording.start", "pins.grid"), a workflow ("workflows.coarse_to_fine") or a subject ("image", "out",
-   "coordinates", "security", "troubleshooting"). An unknown topic returns the closest matches.""",
+   "coordinates", "security", "troubleshooting"). An unknown topic returns the closest matches. A result
+   may also carry a one-sentence `hint` when a run of calls shows a cheaper way (the third single
+   video frame of one capture within five minutes: a sheet of keyframes; the third full-size screenshot
+   of one window: an overview first). Each hint is given once per server process, and never after its
+   option has been used.""",
    options=[("topic", "the topic's name; \"\" lists them all.")],
    example={"topic": "pins.grid"},
    mistakes=["Usage errors end with see help(\"<topic>\"): that topic lists the options that go with the call."],
@@ -1608,11 +1668,11 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                    'tokens': 54,
                    'scale': 0.25,
                    'to_native': {'factor': [4.0, 4.0], 'offset': [0, 0]}}},
- 'keyframes': {'keyframe': {'time_base': 'mark', 'video_s': 0.494, 'inside_clip': True},
+ 'keyframes': {'keyframe': {'time_base': 'mark', 'video_s': 0.492, 'inside_clip': True},
                'frame': 0,
                'frame_video_ms': 0.0,
                'tokens': 898},
- 'hooks': {'capture_id': 'c_d669ac74',
+ 'hooks': {'capture_id': 'c_13dc0d49',
            'shots_taken': 2,
            'all_presented': True,
            'shots': [{'label': 'list', 'evidence': 'confirmed_unchanged', 'presented': True}],
@@ -1629,10 +1689,14 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                                           'js': True,
                                           'keys': True,
                                           'devtools': True,
-                                          'save': True}}},
+                                          'save': True,
+                                          'visible_launch': True,
+                                          'desktop_windows': True,
+                                          'desktop_keys': True,
+                                          'window_moves': True}}},
  'troubleshooting': {'features': {'ffmpeg': {'available': True}, 'browser': {'available': True}},
                      'log': {'recent': []}},
- 'list_windows': {'windows': [{'handle': 5112918,
+ 'list_windows': {'windows': [{'handle': 2033868,
                                'title': 'Help demo',
                                'process': 'chrome.exe',
                                'rect': [-1020, 620, 960, 680],
@@ -1677,7 +1741,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                               'windows_asked_to_close': 1,
                               'forced': False,
                               'profile_deleted': True}]},
- 'manage.release': {'released': ['c_179d92ac', 'c_1ceeb1e8']},
+ 'manage.release': {'released': ['c_5fb33a45', 'c_88c9c124']},
  'manage.keep': {'capture_id': 'c_ad0de1f1', 'keep': True, 'expires_in_s': None},
  'status': {'features': {'capture': {'using': 'wgc'}, 'ffmpeg': {'available': True}},
             'tokens': {'formula': 'width x height / 750, after a side over 1568 px is scaled down'}},
@@ -1790,7 +1854,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                               'frames': 2,
                               'flicker_share': 0.0,
                               'changed_share': 0.0,
-                              'frames_presented_new': 2},
+                              'frames_presented_new': 1},
  'inspect_views': {'numbers': {'value': {'lightness_min': 14.2,
                                          'lightness_max': 100.0,
                                          'lightness_mean': 96.8,
@@ -1832,7 +1896,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
  'compare_screenshots.before_after': {'difference': {'identical': True, 'ssim': 1.0, 'changed_share': 0.0},
                                       'images': [{'what': 'size of the difference on a dim copy of a: blue small, '
                                                           'red = 0 of 255; white boxes are the changed regions',
-                                                  'path': '.../compare_35863005012_heatmap.png',
+                                                  'path': '.../compare_41836362013_heatmap.png',
                                                   'size': [960, 680],
                                                   'tokens': 870}]},
  'compare_screenshots.reference': {'alignment': {'method': 'phase correlation',
@@ -1840,7 +1904,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                                                  'reference_scale': 1.0},
                                    'difference': {'ssim': 1.0, 'changed_share': 0.0},
                                    'images': [{'what': 'b at 50% opacity over a, after alignment',
-                                               'path': '.../compare_35863114014_overlay.png',
+                                               'path': '.../compare_41836508015_overlay.png',
                                                'size': [960, 680],
                                                'tokens': 870}]},
  'screenshot_sequence': {'sequence_id': 'c_74066dff',
@@ -1857,7 +1921,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
  'screenshot_sequence.shot': {'label': 'detail',
                               'presented': True,
                               'evidence': 'changed',
-                              'wait_ms': 80.1,
+                              'wait_ms': 81.9,
                               'size': [960, 649],
                               'tokens': 830,
                               'use': {'capture_id': 'c_74066dff', 'shot': 'detail'},
@@ -1866,61 +1930,61 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                              'all_presented': True,
                              'shots': [{'label': 'list', 'evidence': 'not_waited'}],
                              'sheet': {'size': [968, 1340], 'tokens': 1729}},
- 'screenshot_batch': {'capture_id': 'c_fbb0dcad',
+ 'screenshot_batch': {'capture_id': 'c_e3776e9d',
                       'shots_taken': 4,
                       'all_presented': True,
                       'identical_shots': [],
-                      'shots': [{'label': 'list', 'evidence': 'changed', 'wait_ms': 81.6}],
+                      'shots': [{'label': 'list', 'evidence': 'changed', 'wait_ms': 82.2}],
                       'sheet': {'size': [1028, 728], 'tokens': 997}},
- 'screenshot_batch.steps': {'capture_id': 'c_ace18321',
+ 'screenshot_batch.steps': {'capture_id': 'c_b8368fc1',
                             'shots_taken': 4,
                             'all_presented': True,
                             'identical_shots': [],
-                            'shots': [{'label': 'list', 'evidence': 'confirmed_unchanged', 'wait_ms': 80.3}],
+                            'shots': [{'label': 'list', 'evidence': 'confirmed_unchanged', 'wait_ms': 81.6}],
                             'sheet': {'size': [1028, 728], 'tokens': 997}},
  'screenshot_batch.camera': {'shots_taken': 4,
                              'framing': {'fov_deg': 35.0, 'distance': 6.336},
                              'shots': [{'label': 'turn_000', 'evidence': 'changed'}],
                              'sheet': {'size': [612, 342], 'tokens': 279}},
- 'screenshot_batch.timed': {'capture_id': 'c_4e791f9c',
-                            'video_capture_id': 'c_4e791f9c',
+ 'screenshot_batch.timed': {'capture_id': 'c_c897dc17',
+                            'video_capture_id': 'c_c897dc17',
                             'start': {'source': "returned by the start hook (the app's own clock reading)",
                                       'uncertainty_ms': 0.0},
-                            'recorded': {'fps_active': 64.07},
-                            'max_abs_frame_minus_asked_ms': 4.38,
+                            'recorded': {'fps_active': 64.1},
+                            'max_abs_frame_minus_asked_ms': 6.39,
                             'shots': [{'label': 't_0.1s'}],
                             'sheet': {'tokens': 1998}},
  'record_video': {'capture_id': 'c_dc0f4feb',
-                  'frames': 35,
-                  'duration_s': 1.096,
+                  'frames': 29,
+                  'duration_s': 0.992,
                   'size': [960, 680],
                   'marks': {},
                   'expires_in_s': 600.0,
-                  'capture_health': {'fps_active': 39.79, 'idle_share': 0.266}},
+                  'capture_health': {'fps_active': 37.14, 'idle_share': 0.294}},
  'recording': {'recording_id': 'r_1', 'fps': 60.0, 'display_refresh_hz': 60, 'backend': 'wgc'},
  'recording.start': {'recording_id': 'r_1', 'fps': 60.0, 'display_refresh_hz': 60, 'backend': 'wgc'},
  'recording.stop': {'capture_id': 'c_dc0f4feb',
-                    'frames': 68,
-                    'duration_s': 1.121,
+                    'frames': 69,
+                    'duration_s': 1.167,
                     'size': [960, 680],
                     'marks': {},
                     'expires_in_s': 600.0,
-                    'capture_health': {'fps_active': 59.78, 'idle_share': 0.0}},
+                    'capture_health': {'fps_active': 63.81, 'idle_share': 0.1}},
  'recording.buffer_start': {'buffer_id': 'b_1', 'fps': 60.0, 'seconds': 10.0},
  'recording.buffer_save': {'capture_id': 'c_dc0f4feb',
-                           'frames': 73,
-                           'duration_s': 1.133,
+                           'frames': 74,
+                           'duration_s': 1.146,
                            'size': [960, 680],
                            'marks': {},
                            'expires_in_s': 600.0,
-                           'capture_health': {'fps_active': 63.53, 'idle_share': -0.0}},
- 'recording.mark': {'mark': 'open', 'wall': '2026-01-15T12:04:34.585+00:00'},
+                           'capture_health': {'fps_active': 63.71, 'idle_share': 0.0}},
+ 'recording.mark': {'mark': 'open', 'wall': '2026-01-15T13:44:09.133+00:00'},
  'recording.key': {'mark': 'jump',
-                   'wall': '2026-01-15T12:04:34.587+00:00',
+                   'wall': '2026-01-15T13:44:09.135+00:00',
                    'key': 'space',
                    'note': "posted to the window's message queue; check the recording to confirm the app reacted"},
  'recording.click': {'mark': 'press',
-                     'wall': '2026-01-15T12:04:35.316+00:00',
+                     'wall': '2026-01-15T13:44:10.132+00:00',
                      'click': {'page_px': [480.0, 340.0], 'page_css': [480.0, 340.0], 'button': 'left'},
                      'note': 'dispatched to the page; check the recording to confirm it reacted'},
  'import_video': {'capture_id': 'c_dc0f4feb',
@@ -1928,62 +1992,67 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                   'duration_s': 4.983,
                   'size': [640, 480],
                   'source': {'kind': 'file'}},
- 'video_frame': {'frame': 123,
-                 'frame_video_ms': 2487.6,
-                 'tokens': 898,
-                 'keyframe': {'inside_clip': True},
-                 'region': {'px': [643, 442, 173, 61], 'share_of_frame': 0.016}},
+ 'video_frame': {'size': [1456, 431],
+                 'tokens': 836,
+                 'scale': 1.0,
+                 'frames': [{'label': 'moving',
+                             'frame': 25,
+                             'frame_video_ms': 991.7,
+                             'at': [488, 19],
+                             'shown_size': [480, 408],
+                             'to_native': {'factor': [1.0, 1.0], 'offset': [480, 272], 'at': [488, 19]}}],
+                 'region': {'px': [480, 272, 480, 408], 'share_of_frame': 0.3}},
  'analyze_video': {'windows': [{'verdict': 'found',
-                                'reason': 'motion at f1 (583.3 ms, +88.8 ms from the keyframe, lasting 1404.2 ms / '
-                                          '91 frames)',
+                                'reason': 'motion at f1 (616.7 ms, +121.6 ms from the keyframe, lasting 1370.9 ms '
+                                          '/ 88 frames)',
                                 'event': {'kind': 'motion',
-                                          'onset_video_ms': 583.3,
-                                          'offset_from_keyframe_ms': 88.8,
+                                          'onset_video_ms': 616.7,
+                                          'offset_from_keyframe_ms': 121.6,
                                           'onset_uncertainty_ms': 16.7,
-                                          'duration_ms': 1404.2},
-                                'filmstrip': {'path': '.../strip_1_open_835880078.png'}}]},
+                                          'duration_ms': 1370.9},
+                                'filmstrip': {'path': '.../strip_1_open_841855648.png'}}]},
  'analyze_video.windows': {'windows': [{'verdict': 'found',
-                                        'reason': 'motion at f1 (583.3 ms, +88.8 ms from the keyframe, lasting '
-                                                  '1404.2 ms / 91 frames)',
+                                        'reason': 'motion at f1 (616.7 ms, +121.6 ms from the keyframe, lasting '
+                                                  '1370.9 ms / 88 frames)',
                                         'event': {'kind': 'motion',
-                                                  'onset_video_ms': 583.3,
-                                                  'offset_from_keyframe_ms': 88.8,
+                                                  'onset_video_ms': 616.7,
+                                                  'offset_from_keyframe_ms': 121.6,
                                                   'onset_uncertainty_ms': 16.7,
-                                                  'duration_ms': 1404.2},
-                                        'filmstrip': {'path': '.../strip_1_open_835880843.png'}}]},
+                                                  'duration_ms': 1370.9},
+                                        'filmstrip': {'path': '.../strip_1_open_841856479.png'}}]},
  'analyze_video.order': {'result': 'pass',
-                         'gap_ms': 75.0,
-                         'gap_uncertainty_ms': 29.2,
+                         'gap_ms': 62.5,
+                         'gap_uncertainty_ms': 33.4,
                          'marginal': False,
-                         'statement': 'A at f1 (583.3 ms), B at f6 (658.3 ms): B is +75.0 ms (+5 frames) after A; '
+                         'statement': 'A at f1 (616.7 ms), B at f5 (679.2 ms): B is +62.5 ms (+4 frames) after A; '
                                       'required 0 to 500 ms: PASS'},
  'compare_videos': {'windows': [{'difference': {'verdicts': ['found', 'found'],
-                                                'onset_ms': [88.8, 106.0],
-                                                'onset_shift_ms': 17.2,
+                                                'onset_ms': [121.6, 133.9],
+                                                'onset_shift_ms': 12.3,
                                                 'shift_uncertainty_ms': 33.4,
-                                                'summary': 'in B the event starts +17.2 ms relative to A (±33.4 '
+                                                'summary': 'in B the event starts +12.3 ms relative to A (±33.4 '
                                                            'ms); within timing uncertainty'}}]},
  'track_motion': {'verdict': 'tracked',
-                  'track': {'displacement_px': [-121.03, -0.05]},
-                  'motion': {'max_speed_px_s': 3473.5},
+                  'track': {'displacement_px': [-144.0, 0.01]},
+                  'motion': {'max_speed_px_s': 3487.3},
                   'spring': {'natural_frequency_hz': 2.2,
                              'damping_ratio': 0.25,
                              'regime': 'under-damped',
                              'overshoots': 3,
-                             'settle_time_ms': 1341.7,
+                             'settle_time_ms': 1337.5,
                              'fit_quality': 'good'}},
  'motion_image': {'verdict': 'ok',
                   'kind': 'kymograph',
-                  'size': [542, 317],
-                  'tokens': 229,
-                  'ms_per_row': 5.173,
+                  'size': [542, 308],
+                  'tokens': 222,
+                  'ms_per_row': 5.205,
                   'how_to_read': 'each row is one moment, top = start of the window. A thing moving along the line '
                                  'draws a slanted streak (steeper = slower), a still thing a vertica...'},
  'motion_image.kymograph': {'verdict': 'ok',
                             'kind': 'kymograph',
-                            'size': [542, 317],
-                            'tokens': 229,
-                            'ms_per_row': 5.173,
+                            'size': [542, 308],
+                            'tokens': 222,
+                            'ms_per_row': 5.205,
                             'how_to_read': 'each row is one moment, top = start of the window. A thing moving '
                                            'along the line draws a slanted streak (steeper = slower), a still '
                                            'thing a vertica...'},
@@ -1991,7 +2060,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                         'kind': 'onion',
                         'size': [465, 560],
                         'tokens': 347,
-                        'frames': [1, 7, 14, 20, 27, 33]},
+                        'frames': [1, 7, 13, 19, 25, 31]},
  'feed': {'capture_id': 'c_f3ed0a11',
           'kind': 'values',
           'state': 'open',
@@ -2012,9 +2081,9 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                  'samples': 720,
                  'clock': {'mode': 'sender', 'method': 'epoch', 'error_ms': 0.15}},
  'feed.sample': {'of': 720,
-                 'samples': [{'wall': '2026-01-15T12:04:34.270+00:00',
+                 'samples': [{'wall': '2026-01-15T13:44:10.730+00:00',
                               't_ms': 5975.0,
-                              'sender_t': 1796835874.271,
+                              'sender_t': 1796841850.73,
                               'x': 252.123}]},
  'feed.close': {'capture_id': 'c_f3ed0a11',
                 'state': 'closed',
