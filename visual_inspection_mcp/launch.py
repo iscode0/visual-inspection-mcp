@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -21,7 +23,9 @@ from . import browsers, config, policy, validate
 from .chromium import DEVTOOLS_FLAGS, THROTTLE_FLAGS, UNTHROTTLED
 from .clips import ClipError
 from .errors import UsageError
+from .ffmpeg import NO_WINDOW
 from .platform import plat
+from .platform.headless import DEFAULT_VIEWPORT, no_sandbox_needed, small_shm
 
 PROFILES = config.profiles_dir()       # throwaway browser profiles, one folder for each launch
 LAUNCHES = config.launches_dir()       # one small record for each program started, until it is closed
@@ -32,6 +36,8 @@ MAX_TIMEOUT_S = 120.0                  # longest wait for a launched program's w
 HANDOVER_WAIT_S = 3.0                  # after the program exited cleanly with no window of its own
 SETTLE_S = 1.0                         # how long a new window is watched for taking the focus late
 KEEP_LEFTOVERS_ENV = config.name("KEEP_LEFTOVERS")
+HEADLESS_ENV = config.name("HEADLESS")
+HEADLESS_MODES = ("auto", "always", "never")
 
 
 # --------------------------------------------------------------------------- free desktop space
@@ -98,6 +104,32 @@ def _fit(free: list[dict], size: tuple[int, int]) -> dict | None:
         if f["rect"][2] >= w + 2 * MARGIN and f["rect"][3] >= h + 2 * MARGIN:
             return f
     return None
+
+
+def check_placement(placement) -> None:
+    """Refuse a placement that has the wrong form, without looking at the monitors (a headless launch has
+    none to look at, and a wrong value must not be ignored silently there)."""
+    if placement in (None, ""):
+        return
+    if isinstance(placement, (list, tuple)) or (isinstance(placement, str) and placement.count(",") == 3):
+        parts = placement.split(",") if isinstance(placement, str) else list(placement)
+        if len(parts) != 4:
+            raise UsageError.about("launch", f'placement "x,y,w,h" needs four numbers, not {placement!r}')
+        for name, v, lo, hi in zip(("x", "y", "width", "height"), parts,
+                                   (-100000, -100000, 120, 120), (100000, 100000, 32768, 32768)):
+            try:
+                v = float(v) if isinstance(v, str) else v
+            except ValueError:
+                raise UsageError.about("launch", f'placement "x,y,w,h" needs four numbers, not {placement!r}') from None
+            validate.number(v, f"placement {name}", lo, hi)
+        return
+    p = str(placement).lower()
+    if p.startswith("monitor:"):
+        if not p.split(":", 1)[1].isdigit():
+            raise UsageError.about("launch", f"placement {placement!r}: monitor:N takes a monitor index")
+        return
+    if p not in ("auto", "free_space", "background"):
+        raise UsageError.about("launch", 'placement must be "auto", "background", "free_space", "monitor:N" or "x,y,w,h"')
 
 
 def choose_placement(placement, size: tuple[int, int]) -> dict:
@@ -189,6 +221,7 @@ class Launch:
         self.placement: dict = {}
         self.started = time.time()
         self.devtools = False
+        self.headless = False
 
     def devtools_port(self) -> int:
         """The DevTools port of a browser this tool launched (raises when it has none)."""
@@ -206,6 +239,8 @@ class Launch:
              "profile_dir": str(self.profile) if self.profile else None}
         if self.browser:
             d["browser"] = self.browser["name"]
+        if self.headless:
+            d["headless"] = True
         if self.hwnd and plat.window_exists(self.hwnd):
             w = plat.describe(self.hwnd)
             d.update(title=w["title"], rect=w["rect"], minimized=w["minimized"],
@@ -280,16 +315,73 @@ def _new_window(proc, before: set[int], title: str | None, timeout_s: float) -> 
                        if console else ""))
 
 
+def headless_setting() -> str:
+    """VISUAL_INSPECTION_HEADLESS: "auto" (the default), "always" or "never"."""
+    v = (config.env("HEADLESS") or "auto").strip().lower()
+    if v not in HEADLESS_MODES:
+        raise ClipError(f"{HEADLESS_ENV} is set to {v!r} in the server's environment; it must be auto, always or never")
+    return v
+
+
+def no_desktop() -> str:
+    """Why no window could be shown here ("" when one can): no native backend, or no display to show it on."""
+    if not plat.supported:
+        return "this system has no native window backend"
+    if sys.platform.startswith("linux") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return "there is no display (neither DISPLAY nor WAYLAND_DISPLAY is set)"
+    return ""
+
+
+def choose_headless(asked, exe: bool) -> tuple[bool, str]:
+    """Whether a launch opens a headless page, and why. ``asked`` is the call's headless (None: not given).
+    The setting is the default; "always" also refuses a visible browser window (its owner wants none)."""
+    mode = headless_setting()
+    if exe:
+        if asked:
+            raise UsageError.about("launch", "headless is for a url or file: a program (exe) opens its own windows")
+        return False, ""
+    if asked is not None and not isinstance(asked, bool):
+        raise UsageError.about("launch", f"headless is true or false, not {asked!r}")
+    if asked is True:
+        return True, "asked for (headless=true)"
+    if asked is None and not policy.allowed("visible_launch"):
+        return True, "visible browser windows are off (" + ("the remote profile" if policy.remote() else
+                                                           "visible_launch is denied") + ")"
+    if asked is False:
+        policy.require("visible_launch")
+        if mode == "always":
+            raise ClipError(f"this server opens every page headless ({HEADLESS_ENV}=always in its environment, set by "
+                            "whoever runs it): a visible browser window is not allowed. Leave headless out, or ask the "
+                            "user to change the setting")
+        why = no_desktop()
+        if why:
+            raise ClipError(f"a visible browser window cannot be opened here: {why}. Leave headless out (or set it to "
+                            "true) to open the page headless")
+        return False, ""
+    if mode == "always":
+        return True, f"{HEADLESS_ENV}=always"
+    if mode == "auto":
+        why = no_desktop()
+        if why:
+            return True, f"{why} ({HEADLESS_ENV}=auto)"
+    return False, ""
+
+
 def launch(spec: dict, registry: dict) -> dict:
     """Start a program or open a URL / file in a browser, place its window, and register it for clean-up."""
     url, file, exe = spec.get("url"), spec.get("file"), spec.get("exe")
     if sum(v is not None for v in (url, file, exe)) != 1:
         raise UsageError.about("launch", 'give exactly one of "url", "file" or "exe"')
+    headless, why_headless = choose_headless(spec.get("headless"), exe is not None)
+    if spec.get("dpr") and not headless:
+        raise UsageError.about("launch", "dpr (the device pixel ratio) is for a headless page; a visible window has its "
+                               "monitor's")
     own_size = exe is not None and not spec.get("size")      # a program keeps the size it gives its window
-    size = spec.get("size") or DEFAULT_SIZE
+    size = spec.get("size") or (DEFAULT_VIEWPORT if headless else DEFAULT_SIZE)
     if isinstance(size, (str, bytes)) or not hasattr(size, "__len__") or len(size) != 2:
         raise UsageError.about("launch", "size is [width, height] in pixels, at least 120 each")
-    size = (validate.integer(size[0], "size width", 120, 32768), validate.integer(size[1], "size height", 120, 32768))
+    least, most = (16, 16384) if headless else (120, 32768)
+    size = (validate.integer(size[0], "size width", least, most), validate.integer(size[1], "size height", least, most))
     timeout_s = validate.number(spec.get("timeout_s"), "timeout_s", 1, MAX_TIMEOUT_S, default=20.0, clamp=True)
     args = spec.get("args")
     if args is not None and (isinstance(args, (str, bytes)) or not hasattr(args, "__iter__")):
@@ -308,6 +400,13 @@ def launch(spec: dict, registry: dict) -> dict:
         url = browsers.check_url(url)
     browser_args = browsers.check_browser_args(args) if exe is None else []
     browser = browsers.find_browser() if exe is None else None      # before anything is placed or made
+    if headless:
+        placement = spec.get("placement")
+        check_placement(placement)          # a wrong value is refused here too, before a browser starts
+        out = _launch_headless(spec, registry, url, browser, browser_args, size, timeout_s, why_headless)
+        if placement not in (None, "", "auto"):
+            out["placement_ignored"] = "a headless page is not on the desktop, so placement does not apply"
+        return out
     place = choose_placement(spec.get("placement") or "auto", size)
     lid = "l_" + uuid.uuid4().hex[:6]
     profile = None
@@ -455,6 +554,90 @@ def launch(spec: dict, registry: dict) -> dict:
     return out
 
 
+def headless_flags() -> dict[str, str]:
+    """Switches a headless browser gets here besides the usual ones, with the reason for each."""
+    out = {}
+    if no_sandbox_needed():
+        out["--no-sandbox"] = ("the server runs as root (usual in a container), and Chromium does not start as root "
+                               "with its sandbox on")
+    if small_shm():
+        out["--disable-dev-shm-usage"] = "/dev/shm is smaller than 512 MB (a container's default), too small for Chromium"
+    return out
+
+
+def _start_plain(cmd: list[str]):
+    """Start a headless browser: no window, nothing to keep from taking the focus."""
+    if sys.platform == "win32":
+        return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                creationflags=NO_WINDOW)
+    return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=True)
+
+
+def _launch_headless(spec: dict, registry: dict, url: str, browser: dict, browser_args: list[str],
+                     size: tuple[int, int], timeout_s: float, why: str) -> dict:
+    """Open a URL as a headless page: a browser with no window, a throwaway profile and a DevTools port, which
+    is how everything about the page (pictures, geometry, keys, clicks, elements) is reached."""
+    if spec.get("devtools") is False:
+        raise UsageError.about("launch", "a headless page is reached only through its DevTools port: devtools=false "
+                               "does not go with headless")
+    if not policy.allowed("devtools"):
+        raise ClipError("a headless page is driven through the browser's DevTools port, and 'devtools' is denied in the "
+                        f"server's environment ({policy.DENY_ENV}); open the page in a visible window (headless=false) "
+                        "or ask the user to allow devtools")
+    dpr = validate.number(spec.get("dpr") or 1.0, "dpr", 0.25, 8)
+    w, h = size
+    lid = "l_" + uuid.uuid4().hex[:6]
+    PROFILES.mkdir(parents=True, exist_ok=True)
+    profile = PROFILES / f"p_{lid[2:]}"
+    profile.mkdir()
+    extra = headless_flags()
+    cmd = [browser["path"], "--headless=new", f"--user-data-dir={profile}", "--no-first-run",
+           "--no-default-browser-check", *THROTTLE_FLAGS, *DEVTOOLS_FLAGS, f"--window-size={w},{h}", *extra,
+           *browser_args, str(url)]
+    try:
+        proc = _start_plain(cmd)
+    except OSError as e:
+        shutil.rmtree(profile, ignore_errors=True)
+        raise ClipError(f"could not start {cmd[0]!r}: {e}") from e
+    entry = None
+    try:
+        entry = Launch(lid, proc, "browser", profile, cmd)
+        entry.browser, entry.devtools, entry.headless = browser, True, True
+        registry[lid] = entry
+        _record(entry)
+        t_end = time.monotonic() + timeout_s
+        from . import cdp
+        port = cdp.port_of_profile(profile, timeout_s)
+        entry.hwnd = plat.headless.open(port, proc.pid, browser["name"], os.path.basename(browser["path"]), (w, h), dpr,
+                                        max(1.0, t_end - time.monotonic()))
+    except BaseException as e:
+        try:
+            close(entry if entry is not None else Launch(lid, proc, "browser", profile, cmd))
+        except Exception:
+            pass
+        registry.pop(lid, None)
+        if proc.poll() not in (None, 0):
+            raise ClipError(f"the headless browser exited at once with code {proc.returncode}"
+                            + ("" if extra or sys.platform == "win32" else
+                               " (in a container, Chromium may need more shared memory or to run without its sandbox: "
+                               "see status.features.headless)")) from e
+        if isinstance(e, OSError):
+            raise ClipError(f"the launch could not be recorded ({e}); what it started was closed again") from e
+        raise
+    d = plat.describe(entry.hwnd)
+    out = {"launch_id": lid, "target": {"launch": lid}, "handle": int(entry.hwnd), "pid": proc.pid, "kind": "browser",
+           "headless": True, "headless_reason": why, "title": d["title"], "url": d["url"], "viewport": d["viewport"],
+           "rect": d["rect"], "browser": {"name": browser["name"], "path": browser["path"], "found_by": browser["source"]},
+           "devtools": True, "profile_dir": str(profile),
+           "note": ("a headless page: nothing is shown on the desktop. Use it with target {\"launch\": \"%s\"}; rect is the "
+                    "viewport in page px (CSS px x dpr), and there are no screen coordinates. Close it with "
+                    "manage(action=\"close\") when done (the server also closes it when the session ends)." % lid)}
+    if extra:
+        out["browser_flags_added"] = extra
+    return out
+
+
 def _record(entry: Launch) -> None:
     """Write down what was started, so that a server that starts after this one was killed can close it.
     A browser's record lives in its throwaway profile; any other program's in the launches folder."""
@@ -468,10 +651,13 @@ def _record(entry: Launch) -> None:
 
 
 def close(entry: Launch, timeout_s: float = 4.0) -> dict:
-    """Close what a launch opened: ask its windows to close, then end the process tree, then delete the
-    throwaway profile."""
+    """Close what a launch opened: ask its windows to close (a headless browser: Browser.close), then end the
+    process tree, then delete the throwaway profile."""
     tree = plat.process_tree(entry.proc.pid) if entry.alive() else set()
-    asked = plat.close_windows_of(tree)
+    if entry.headless:
+        asked = int(bool(entry.hwnd and plat.headless.close(entry.hwnd)))
+    else:
+        asked = plat.close_windows_of(tree)
     t_end = time.monotonic() + timeout_s
     while entry.alive() and time.monotonic() < t_end:
         time.sleep(0.05)

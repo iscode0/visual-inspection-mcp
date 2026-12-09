@@ -20,10 +20,10 @@ from typing import Callable
 
 from ..errors import UnsupportedPlatform
 
-NOT_SUPPORTED = ("this platform ({system}) isn't supported yet: visual-inspection-mcp can capture and inspect "
-                 "windows on Windows 10 (1903 or later) and Windows 11 only. Analysing an existing video or image "
-                 "file works everywhere FFmpeg does. macOS and Linux backends may come later; PORTING.md in the "
-                 "repository lists what one needs.")
+NOT_SUPPORTED = ("native windows aren't supported on this platform ({system}) yet: visual-inspection-mcp captures and "
+                 "inspects native windows on Windows 10 (1903 or later) and Windows 11. Headless browser pages "
+                 "(launch(url=..., headless=true)) and image and video files work everywhere. macOS and Linux "
+                 "backends for native windows may come later; PORTING.md in the repository lists what one needs.")
 
 
 class CaptureSession:
@@ -228,7 +228,8 @@ class Platform:
                      fps: float | None = None) -> CaptureSession:
         """Start capturing a window. ``on_frame(frame, time_100ns)`` is called on a capture thread for
         every frame; ``on_closed()`` when the window goes away. ``fps`` is a hint for backends that
-        sample at a fixed rate. Raises MissingDependency when no backend is available."""
+        sample at a fixed rate. Raises MissingDependency when no backend is available. (The router also
+        takes ``exact=True``, which asks a headless page for lossless frames; an OS backend's are.)"""
         raise self._no()
 
     def clock_100ns(self) -> int:

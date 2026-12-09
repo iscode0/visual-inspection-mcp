@@ -6,7 +6,7 @@ from __future__ import annotations
 import time
 
 from . import core
-from .. import cdp, validate
+from .. import cdp, policy, validate
 from ..clips import ClipError
 from ..errors import UsageError
 from ..platform import plat
@@ -53,6 +53,9 @@ def parse_viewport(spec, current: tuple[int, int]) -> tuple[int, int, str]:
         a, b = side(spec[0], "width"), side(spec[1], "height")
         return a, b, f"{a}x{b}"
     if isinstance(spec, dict):
+        odd = sorted(set(spec) - {"aspect", "width", "height", "preset", "dpr", "mobile"})
+        if odd:
+            raise UsageError.about("screenshot", f"viewport has no {odd[0]!r}; {usage}")
         if spec.get("aspect"):
             return aspect(spec["aspect"], spec.get("width") or current[0])
         if spec.get("preset"):
@@ -88,9 +91,39 @@ def _place(rect: list[int], hwnd: int) -> list[int]:
     return [axis(x, w, mx, mw, True), axis(y, h, my, mh, False), w, h]
 
 
+def _headless_viewport(hwnd: int, spec) -> dict:
+    """A headless page has no window to resize: its viewport is set directly (Emulation.setDeviceMetricsOverride),
+    with a device pixel ratio ("dpr") and the mobile flag when the request is an object that names them."""
+    was = plat.headless.viewport(hwnd)
+    want_w, want_h, label = parse_viewport(spec, (was["width"], was["height"]))
+    dpr = mobile = None
+    if isinstance(spec, dict):
+        if spec.get("dpr") is not None:
+            dpr = validate.number(spec["dpr"], "viewport dpr", 0.25, 8)
+        if spec.get("mobile") is not None:
+            mobile = bool(spec["mobile"])
+    got = plat.headless.set_viewport(hwnd, want_w, want_h, dpr, mobile)
+    now = plat.headless.viewport(hwnd)
+    out = {"requested": [want_w, want_h], "label": label, "unit": "css px", "reached": got["css"],
+           "reached_px": got["px"], "device_pixel_ratio": got["dpr"], "mobile": now["mobile"], "headless": True,
+           "window_rect": list(plat.frame_rect(hwnd)), "restore_viewport": was, "offscreen_fraction": 0.0,
+           "how": "the page's viewport was set directly (Emulation.setDeviceMetricsOverride); there is no window"}
+    out["exact"] = out["reached"] == [want_w, want_h]
+    if not out["exact"]:
+        out["note"] = f"the page reports a {got['css'][0]}x{got['css'][1]} viewport, not the {want_w}x{want_h} asked for"
+    return out
+
+
 def set_viewport(ctx: core.Context, hwnd: int, spec) -> dict:
     """Resize the real window until its page (browser) or client area (other apps) has the asked size.
-    Nothing is scaled or emulated. Returns what was reached and the rectangle to restore."""
+    Nothing is scaled or emulated. Returns what was reached and the rectangle to restore. A headless page's
+    viewport is set directly instead."""
+    if plat.is_headless(hwnd):
+        return _headless_viewport(hwnd, spec)
+    policy.require("window_moves")          # the real window is resized
+    if isinstance(spec, dict) and (spec.get("dpr") is not None or spec.get("mobile") is not None):
+        raise UsageError.about("screenshot", "viewport dpr and mobile are for a headless page; a visible window keeps its "
+                               "monitor's pixel ratio")
     if plat.is_minimized(hwnd):
         raise ClipError("target window is minimized; call list_windows(target, action='restore_no_focus') first")
     cls = plat.window_class(hwnd)
@@ -165,5 +198,9 @@ def _move_exact(hwnd: int, rect: list[int], tries: int = 4) -> bool:
 
 
 def restore_viewport(hwnd: int, info: dict) -> None:
+    if info and info.get("restore_viewport") and plat.window_exists(hwnd):
+        v = info["restore_viewport"]
+        plat.headless.set_viewport(hwnd, v["width"], v["height"], v["dpr"], v["mobile"])
+        return
     if info and plat.window_exists(hwnd):
         _move_exact(hwnd, info["restore_rect"])

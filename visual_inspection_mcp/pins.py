@@ -244,8 +244,12 @@ def table(e: dict, win: dict, screen_point, names=None, image=None, relative_to:
         z = spaces(b[0] + b[2], b[1] + b[3], win, screen_point, None, None)
         row = {"frame_px": [tidy(b[0]), tidy(b[1]), tidy(b[2]), tidy(b[3])],
                "window_uv": a["window_uv"] + [round(b[2] / size[0], 5), round(b[3] / size[1], 5)],
-               "screen": a["screen"] + [tidy(z["screen"][0] - a["screen"][0]), tidy(z["screen"][1] - a["screen"][1])],
+               "screen": None if a["screen"] is None else
+               a["screen"] + [tidy(z["screen"][0] - a["screen"][0]), tidy(z["screen"][1] - a["screen"][1])],
                "pins": [p for p in r["pins"]]}
+        if "page_css" in a:               # a headless page: no screen, CSS px of the page instead
+            row["page_css"] = a["page_css"] + [tidy(z["page_css"][0] - a["page_css"][0]),
+                                               tidy(z["page_css"][1] - a["page_css"][1])]
         if "client_px" in a:
             row["client_px"] = a["client_px"] + [tidy(b[2]), tidy(b[3])]
         if "image_px" in a:

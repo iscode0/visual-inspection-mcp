@@ -4,22 +4,24 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "visual-inspection-mcp"
-version = "0.2.0"
-description = "MCP server for screenshots, screen recording and visual UI checks of app windows, for AI coding agents (Claude Code, Cursor, and any MCP client)."
+version = "0.3.0"
+description = "MCP server for screenshots, screen recording and visual UI checks of app windows and headless web pages, for AI coding agents (Claude Code, Cursor, and any MCP client)."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "The visual-inspection-mcp contributors" }]
 # The whole test suite, the tests that open windows included, passes on 3.11, 3.12 and 3.13.
 requires-python = ">=3.11"
-keywords = ["mcp", "mcp-server", "model-context-protocol", "screenshot", "screen-capture", "screen-recording", "visual-testing", "ui-testing", "visual-regression", "computer-use", "ai-agents", "claude-code", "windows"]
+keywords = ["mcp", "mcp-server", "model-context-protocol", "screenshot", "screen-capture", "screen-recording", "visual-testing", "ui-testing", "visual-regression", "computer-use", "ai-agents", "claude-code", "windows", "headless", "chromium"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Environment :: Win32 (MS Windows)",
-    # Windows is the only backend today. The code outside visual_inspection_mcp/platform/ is OS independent
-    # (see PORTING.md); on another system the server starts and only the tools that work on files run.
+    # Windows: native windows and headless pages. Linux and macOS: headless browser pages and files; native
+    # windows there are not supported yet (see PORTING.md).
     "Operating System :: Microsoft :: Windows :: Windows 10",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
     "Operating System :: Microsoft :: Windows :: Windows 11",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -33,9 +35,11 @@ classifiers = [
 # Only the versions in brackets were run.
 dependencies = [
     "numpy>=2.0,<3",                    # [2.5.5]
-    # The standard build: windows-capture (the "capture" extra) requires opencv-python, and two OpenCV
-    # builds cannot be installed side by side (both unpack into the same cv2 folder).
-    "opencv-python>=4.9,<6",            # [5.1.0.95]
+    # Windows: the standard build, which windows-capture (the "capture" extra) requires; two OpenCV builds
+    # cannot be installed side by side. Elsewhere the headless build: no GUI is used, and it needs no libGL,
+    # which a slim container does not have.
+    "opencv-python>=4.9,<6 ; sys_platform == 'win32'",              # [5.1.0.95]
+    "opencv-python-headless>=4.9,<6 ; sys_platform != 'win32'",
     "mcp>=2.0,<3",                      # [2.3.0] the MCP Python SDK
     "anyio>=4,<5",                      # [4.16.0] already required by mcp; imported directly
 ]
@@ -51,7 +55,7 @@ Issues = "https://github.com/iscode0/visual-inspection-mcp/issues"
 capture = ["windows-capture>=2.0,<3 ; sys_platform == 'win32'"]   # [2.0.1] Windows Graphics Capture
 uia = ["comtypes>=1.4,<2 ; sys_platform == 'win32'"]              # [1.5.0] UI Automation
 wmi = ["pywin32>=306 ; sys_platform == 'win32'"]                  # [312] starting programs through WMI (mcp already pulls it in on Windows)
-# The intended install. "all" is kept as another name for it.
+# The intended install ("all" is another name for it). On Linux and macOS it adds nothing: every piece above is Windows-only.
 recommended = ["visual-inspection-mcp[capture,uia,wmi]"]
 all = ["visual-inspection-mcp[capture,uia,wmi]"]
 

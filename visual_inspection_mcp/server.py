@@ -21,7 +21,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
 from . import analysis, camera, capture, config, features, launch as launcher, log as logs, policy, sequences
-from . import __version__, helpdocs, stills, tracking, validate
+from . import __version__, helpdocs, remote, stills, tracking, validate
 from .clips import ClipError, ClipStore, DEFAULT_TTL_S, HOME, clamp_ttl, iso
 from .clips import import_video as import_video_file
 from .errors import MissingDependency, TargetError, UsageError
@@ -34,7 +34,8 @@ video of it and answer timing and motion questions frame by frame. Works on any 
 a video file. No AI model inside: results are measurements plus small pictures (PNG paths) that you read.
 
 Target: launch (opens a URL, file or program without taking focus) or list_windows gives one:
-{"launch": id} | {"handle": n} | {"title": "..."} | {"process": "..."}.
+{"launch": id} | {"handle": n} | {"title": "..."} | {"process": "..."}. launch(url, headless=true) opens a
+page no desktop shows (the default where there is no desktop): same tools, exact pixels, keys and clicks.
 Screenshots: screenshot stores the window at native resolution and returns a small overview; look closer
 with {"capture_id", "region"}, which is cut from the stored capture and never captured again, so it shows
 the same moment. The inspect_* tools measure first and write a picture only when asked or when the picture
@@ -106,7 +107,8 @@ def _clean(o):
 async def _run(fn, *a, **k):
     def call():
         try:
-            return _clean(fn(*a, **k))
+            out = _clean(fn(*a, **k))
+            return remote.add_urls(out, store.home) if remote.running() else out
         except Exception as e:  # tools answer with {"error": ...} instead of a protocol error
             return _fail(e)
     return await anyio.to_thread.run_sync(call)
@@ -131,23 +133,71 @@ def _resolve(target) -> int:
             raise ClipError(f"unknown launch {target['launch']!r}; open: {sorted(launches)}")
         if not e.hwnd or not plat.window_exists(e.hwnd):
             raise ClipError(f"the window opened by {e.id} has closed")
-        return int(e.hwnd)
-    return plat.resolve_target(target)
+        return int(e.hwnd)       # what launch opened is the client's own, visible window or headless page
+    if policy.allowed("desktop_windows"):
+        return plat.resolve_target(target)
+    # the remote profile: headless pages, windows launch opened, and the owner's VISUAL_INSPECTION_REMOTE_WINDOWS
+    try:
+        hwnd = plat.resolve_target(target)
+    except TargetError as e:      # never name a window the client may not see
+        seen = [c for c in (e.candidates or []) if isinstance(c, dict) and _window_shown(c)]
+        if e.candidates and not seen:
+            raise policy.desktop_refusal(target) from None
+        if len(seen) == 1:
+            return int(seen[0]["handle"])
+        if seen:
+            raise TargetError(f"{len(seen)} windows match {target}; pass a handle", seen) from None
+        raise
+    if _window_shown({"handle": hwnd}):
+        return hwnd
+    raise policy.desktop_refusal(target)
+
+
+def _window_shown(w: dict) -> bool:
+    """A window the client may see: a headless page, a window launch opened, or one the policy lets through."""
+    hwnd = w.get("handle")
+    if w.get("headless") or (hwnd and plat.is_headless(hwnd)):
+        return True
+    if hwnd and any(e.hwnd and int(e.hwnd) == int(hwnd) for e in launches.values()):
+        return True
+    if policy.allowed("desktop_windows"):
+        return True
+    if "title" not in w or "process" not in w:
+        try:
+            w = {**w, **plat.describe(hwnd)}
+        except Exception:
+            return False
+    return policy.window_listed(w.get("title"), w.get("process"))
 
 
 def _start(target, fps, max_width, mode, ring_s, keep, ttl_s, max_duration_s=capture.MAX_RECORD_S):
+    """target: a target, or a window id it was already resolved to."""
     # every number is checked before anything is started
     fps = validate.number(fps, "fps", 0, 1000, default=0) or None
     max_width = validate.integer(max_width, "max_width", 0, 32768, default=0) or None
     ring_s = validate.number(ring_s, "seconds", 0, default=0)
     max_duration_s = validate.number(max_duration_s, "max_duration_s", 0, default=capture.MAX_RECORD_S)
     ttl_s = validate.number(ttl_s, "ttl_s", 0, default=DEFAULT_TTL_S) or DEFAULT_TTL_S
-    hwnd = _resolve(target)
+    hwnd = target if isinstance(target, int) and not isinstance(target, bool) else _resolve(target)
     return capture.Recorder(store, hwnd, fps, max_width, mode, ring_s, keep, ttl_s, max_duration_s).start()
 
 
-def _check_keys(keys, duration_s: float) -> list[dict]:
-    """record_video's `keys`, checked whole before the recording starts: [{"key", "at_s", "mark"}] in time order."""
+def _headless_target(target) -> bool:
+    """The target names a headless page, as far as can be told without looking for it: a headless launch or
+    handle; anything else is a desktop window, except where there are no desktop windows."""
+    if not isinstance(target, dict):
+        return False
+    if target.get("launch"):
+        e = launches.get(str(target["launch"]))
+        return bool(e and e.headless)
+    if target.get("handle"):
+        return plat.is_headless(target["handle"])
+    return not plat.supported
+
+
+def _check_keys(keys, duration_s: float, headless: bool = False) -> list[dict]:
+    """record_video's `keys`, checked whole before the recording starts: [{"key", "at_s", "mark"}] in time order.
+    headless: they go to a headless page, which takes keys a desktop window would refuse."""
     if not keys:
         return []
     policy.require("keys")
@@ -160,7 +210,8 @@ def _check_keys(keys, duration_s: float) -> list[dict]:
         at = validate.number(k.get("at_s"), f"keys[{i}].at_s", 0, default=0.0)
         if at > duration_s:
             raise UsageError(f"keys[{i}].at_s is {at:g} s, after the recording ends ({duration_s:g} s)")
-        plat.key_code(k["key"])          # an unknown or untypable key is refused here, before anything starts
+        # an unknown or untypable key is refused here, before anything starts
+        plat.headless.key_code(k["key"]) if headless else plat.key_code(k["key"])
         mark_name = k.get("mark") or f"key_{k['key']}"
         if not isinstance(mark_name, str):
             raise UsageError(f"keys[{i}].mark must be a name, not {mark_name!r}")
@@ -215,7 +266,8 @@ def _switch(tool: str, value):
 async def list_windows(query: str = "", target: dict | None = None, action: str = "") -> dict:
     """List the open app windows that can be captured, to choose a target. Optionally change one window.
 
-    query: case-insensitive substring of the title or process name.
+    query: case-insensitive substring of the title or process name. Headless pages the server opened are
+    listed too, with "headless": true, their url and viewport.
     Each window: handle, title, process, rect (physical px), minimized, occluded_fraction, capturable_now,
     display_refresh_hz, and notes (a covered Chromium window throttles itself; elevated; HDR monitor). Also
     monitors and display_refresh_hz (the fastest monitor: the ceiling for a capture rate). A covered window
@@ -230,8 +282,18 @@ async def list_windows(query: str = "", target: dict | None = None, action: str 
                 raise UsageError(helpdocs.one_of("list_windows") + " (to list windows, give neither target nor action)")
             _switch("list_windows", action)
             hwnd = _resolve(_need(target, "target", action))
+            policy.require_desktop("window_moves", hwnd)
             return {"action": action, "window": getattr(plat, action)(hwnd)}
-        return {"windows": plat.list_windows(query or None), "display_refresh_hz": plat.compositor_hz(),
+        if not plat.supported:          # no native windows here: headless pages only
+            return {"windows": plat.headless.list_windows(query or None), "display_refresh_hz": plat.compositor_hz(),
+                    "monitors": [], "note": plat.features()["platform"]["reason"]}
+        shown = plat.list_windows(query or None)
+        hidden = {}
+        if not policy.allowed("desktop_windows"):       # the remote profile: only what the client may see
+            shown = [w for w in shown if _window_shown(w)]
+            hidden = {"remote_profile": "desktop windows are not listed in remote mode, except those the server's "
+                                        "owner lets through (help(\"remote\"))"}
+        return {"windows": shown, **hidden, "display_refresh_hz": plat.compositor_hz(),
                 "monitors": [{k: m.get(k) for k in ("index", "primary", "rect", "refresh_hz", "scale", "hdr")}
                              for m in plat.monitors()],
                 # only when this process is not per-monitor DPI aware: coordinates are then scaled
@@ -242,7 +304,8 @@ async def list_windows(query: str = "", target: dict | None = None, action: str 
 @mcp.tool()
 async def launch(url: str = "", file: str = "", exe: str = "", args: list[str] | None = None,
                  placement: str = "auto", size: list[int] | None = None, app_mode: bool = True,
-                 query: str = "", wait_title: str = "", timeout_s: float = 20, devtools: bool = True) -> dict:
+                 query: str = "", wait_title: str = "", timeout_s: float = 20, devtools: bool = True,
+                 headless: bool | None = None, dpr: float = 0) -> dict:
     """Open an app, a file or a web page in a window to inspect, without disturbing the user: the window
     never takes the focus and is placed out of the way.
 
@@ -257,13 +320,19 @@ async def launch(url: str = "", file: str = "", exe: str = "", args: list[str] |
     size: [width, height] px (default 1100 x 820 for a page; a program keeps its own).
     app_mode: no tabs or address bar. devtools: a DevTools port on 127.0.0.1 for element lookup, js hooks
     and viewport checks (any local process can reach it while the browser is open); false = off.
+    headless: true = a page no desktop shows (no window, nothing to place, focus untouched); size is then
+      its viewport in CSS px (default 1280 x 800) and dpr its device pixel ratio (default 1). Omitted: the
+      server's VISUAL_INSPECTION_HEADLESS decides (auto: headless only where there is no desktop; always
+      headless in remote mode).
     Returns {launch_id, target (pass it to any tool), handle, rect, placement, foreground_unchanged,
-    focus_was_taken_and_returned, browser, ...}. Close it with manage(action="close"); the server closes
-    what it launched when the session ends, or at its next start if it was killed.
+    focus_was_taken_and_returned, browser, ...}; a headless page {launch_id, target, handle, headless,
+    viewport, rect, url, ...}. Close it with manage(action="close"); the server closes what it launched
+    when the session ends, or at its next start if it was killed.
     """
     def go():
         spec = {"args": args, "placement": placement, "size": size, "app_mode": app_mode, "query": query,
-                "wait_title": wait_title or None, "timeout_s": timeout_s, "devtools": devtools}
+                "wait_title": wait_title or None, "timeout_s": timeout_s, "devtools": devtools,
+                "headless": headless, "dpr": dpr or None}
         for k, v in (("url", url), ("file", file), ("exe", exe)):
             if v:
                 spec[k] = v
@@ -323,6 +392,7 @@ async def status(errors: int = 5, since: str = "", export: str = "") -> dict:
       ffprobe, the capture backend and what a fallback loses, the browser, UI Automation),
     tokens (how picture costs are estimated), folders (where captures, profiles and logs are kept),
     policy (capabilities the server's owner switched on or off, and the folders file paths may be in),
+    remote (remote mode over HTTP: port, hosts, base_url, sessions, recent refusals),
     log {path, recent}: the last `errors` errors and warnings; every error a tool returns carries its
       error_id. since: only later ones (seconds ago, ISO time or HH:MM:SS).
     export: "hash" | "truncate" | "keep" writes a redacted copy of the log for a bug report (log.export).
@@ -362,6 +432,7 @@ async def status(errors: int = 5, since: str = "", export: str = "") -> dict:
             "tokens": config.token_state(),
             "folders": config.folders(),
             "policy": {**policy.state(), "open_endpoints": feed_endpoint.open_endpoints()},
+            "remote": remote.status(),
             "log": {**logs.state(), "recent": recent, **({"export": shared} if shared else {})},
         }
         if plat.supported:
@@ -376,8 +447,31 @@ async def status(errors: int = 5, since: str = "", export: str = "") -> dict:
         if launcher_leftovers:
             out["leftovers_closed_at_start"] = launcher_leftovers
         out["encoder"] = _encoder_name() if feats["ffmpeg"]["available"] else "unavailable: " + feats["ffmpeg"]["reason"]
+        if policy.mode() == "remote":
+            _redact_for_remote(out)
         return out
+    if export and policy.mode() == "remote":
+        return _fail(UsageError.about("status", "export writes a log copy for the owner of this computer; it is not "
+                                                "offered to a remote client"))
     return await _run(go)
+
+
+def _redact_for_remote(out: dict) -> None:
+    """A remote client sees status without what this computer's own log and folders would tell it: the log
+    can hold titles of desktop windows from earlier local use, and folder paths hold the user's name. The
+    folders get the same redaction as the shareable log export. Log rows keep only time, level, tool and
+    error id: a title written in free text can't be found reliably, and a remote client already got the
+    text of its own errors in the replies, with the same error_id. The owner reads the full log locally."""
+    import json as _json
+    rows = [{k: r[k] for k in ("time", "level", "tool", "id") if k in r} for r in out["log"].get("recent", [])]
+    out["log"] = {"recent": rows, "note": "remote: log rows show time, level, tool and error_id only; the owner "
+                  "of this computer has the full log"}
+    # every path in the answer (folders, program paths, allowed folders, a package's folder) becomes a
+    # placeholder and the user name goes; titles are kept: what a remote client can see is its own pages
+    redacted = _json.loads(logs.redact(_json.dumps(out), titles="keep"))
+    out.clear()
+    out.update(redacted)
+    out["folders"]["note"] = "remote: paths on this computer are shown as placeholders"
 
 
 launcher_leftovers: list[dict] = []     # what the start-up sweep did with programs a killed server left running
@@ -396,7 +490,7 @@ sctx = stills.core.Context(store, launches, _resolve)
 
 
 @mcp.tool()
-async def screenshot(image: dict, viewport: str = "", out: dict | None = None, keep: bool = False,
+async def screenshot(image: dict, viewport: str | dict = "", out: dict | None = None, keep: bool = False,
                      ttl_s: float = DEFAULT_TTL_S) -> dict:
     """Capture a screenshot of an app window (or open an image file, or take a frame of a video), whole or
     cropped. Stored as lossless PNG at native resolution; returns a capture_id and a picture to read.
@@ -420,6 +514,8 @@ async def screenshot(image: dict, viewport: str = "", out: dict | None = None, k
       detect and trim are best-effort (region.source, region.verify): look before relying on them.
     viewport: resize the real window first so its page or client area has this size, capture, put it
       back: "mobile", "tablet", "laptop", "hd", "desktop", "WxH" or an aspect "16:9" (status lists them).
+      A headless page's viewport is set directly; image may then also say "full_page": true (the whole
+      document), and viewport may be {"width", "height", "dpr", "mobile"}.
     out: {"scale": 0-1, "max_side": px}: a smaller picture for a cheap first look (the stored capture stays
       native; to_native maps its px back); "budget": {"max_tokens": 2000, "max_images": 6}.
     Returns {capture_id, size, tokens, region, window, screen (where the picture was on screen, physical
@@ -662,7 +758,7 @@ async def compare_screenshots(a: dict, b: dict, mode: str = "before_after", outp
 async def screenshot_sequence(action: str, target: dict | None = None, sequence_id: str = "", label: str = "",
                               wait: dict | str | None = None, capture: dict | None = None,
                               defaults: dict | None = None, first_shot: dict | str | None = None,
-                              sheet: bool = True, out: dict | None = None) -> dict:
+                              sheet: bool = True, out: dict | None = None, hook: dict | None = None) -> dict:
     """Take a series of screenshots of one window while YOU change the app between shots; ends with one
     labelled contact sheet. The usual way to capture several states.
 
@@ -673,6 +769,8 @@ async def screenshot_sequence(action: str, target: dict | None = None, sequence_
       window shows something new since the previous shot and holds still, then stores that frame.
       wait: "change" (default) | {"change": "window" | "region", "timeout_ms", "settle_ms"} | {"ms": N} |
         "none". After timeout_ms without a change the frame is stored with evidence "timeout".
+      hook: an action this tool runs first, as in screenshot_batch: {"key": "space"}, {"click": [x, y]}
+        (page px of a headless page), {"type": "js", "expression"}, ...
       capture: this shot's crop, {"region" | "anchor" | "element" | "detect", "pad", "trim"} as in
         screenshot (default: a browser's page area, else the client area; a pins scope applies).
       A change wait is best-effort (source, verify): it cannot tell your change from another one.
@@ -689,7 +787,9 @@ async def screenshot_sequence(action: str, target: dict | None = None, sequence_
             return sequences.sequence_start(sctx, _need(target, "target", action), defaults, first_shot)
         _need(sequence_id, "sequence_id", action)
         if action == "shot":
-            return sequences.sequence_shot(sctx, sequence_id, label, wait, capture, scale, max_side)
+            return sequences.sequence_shot(sctx, sequence_id, label, wait, capture, scale, max_side, hook)
+        if hook:
+            raise UsageError('hook goes with action "shot" only')
         return sequences.sequence_end(sctx, sequence_id, sheet, budget, scale, max_side)
     return await _run(go)
 
@@ -705,7 +805,8 @@ async def screenshot_batch(target: dict, steps: list | None = None, hook: dict |
 
     steps: [{"label", "action"?, "wait"?, "capture"?}], in order.
       action: a hook run before the shot: {"type": "js", "expression"} (a launched browser page; a promise
-        is awaited) | {"type": "viewport", "size": "mobile" | [w, h]} | {"type": "shell", "command"} |
+        is awaited) | {"type": "viewport", "size": "mobile" | [w, h]} | {"type": "key", "key"} |
+        {"type": "click", "at": [x, y]} (page px of a headless page) | {"type": "shell", "command"} |
         {"type": "http", "url", "method", "body"}. A step without one gets `hook`, with {field} replaced
         by that field of the step ({label}, {json}): written as JSON in a js hook, inserted as is (not
         quoted) in shell and http. Those two are off unless the server's owner allows them; the error
@@ -758,8 +859,12 @@ async def record_video(target: dict, duration_s: float, fps: float = 0, max_widt
     """
     def go():
         d = validate.number(duration_s, "duration_s", 0.2, capture.MAX_RECORD_S, clamp=True)
-        todo = _check_keys(keys, d)
-        r = _start(target, fps, max_width, "file", 0, keep, ttl_s, d + 5)
+        todo = _check_keys(keys, d, _headless_target(target))
+        hwnd = target
+        if todo and not policy.allowed("desktop_keys"):    # keys to a desktop window: refused before anything starts
+            hwnd = _resolve(target)
+            policy.require_desktop("desktop_keys", hwnd)
+        r = _start(hwnd, fps, max_width, "file", 0, keep, ttl_s, d + 5)
         try:        # whatever goes wrong from here on, the capture, the encoder and the folder must not stay
             t0 = time.perf_counter()
             sent = []
@@ -767,6 +872,7 @@ async def record_video(target: dict, duration_s: float, fps: float = 0, max_widt
                 wait = k["at_s"] - (time.perf_counter() - t0)
                 if wait > 0:
                     time.sleep(wait)
+                policy.require_desktop("desktop_keys", r.hwnd)
                 wall = time.time()
                 plat.post_key(r.hwnd, k["key"])
                 r.mark(k["mark"], wall)
@@ -785,8 +891,8 @@ async def record_video(target: dict, duration_s: float, fps: float = 0, max_widt
 @mcp.tool()
 async def recording(action: str, target: dict | None = None, id: str = "", fps: float = 0, max_width: int = 0,
                     seconds: float = 15, max_duration_s: float = capture.MAX_RECORD_S, last_s: float = 0,
-                    stop: bool = False, name: str = "", key: str = "", keep: bool = False,
-                    ttl_s: float = DEFAULT_TTL_S) -> dict:
+                    stop: bool = False, name: str = "", key: str = "", at: list[float] | None = None,
+                    keep: bool = False, ttl_s: float = DEFAULT_TTL_S) -> dict:
     """Start and stop a video recording of a window yourself, keep a rolling replay buffer to catch
     something after it happened, and set marks or send keys while it runs.
 
@@ -801,7 +907,9 @@ async def recording(action: str, target: dict | None = None, id: str = "", fps: 
     action "key" (id, key; name = the mark's name): post a key press to the window (no focus change) and
       store a mark at the send time, to measure input-to-screen latency. key: "space", "enter", "tab",
       "escape", arrows, "f1".."f12", or one character the keyboard types with a single key. Apps that
-      read raw input (many games) will not react.
+      read raw input (many games) will not react. A headless page gets the key directly.
+    action "click" (id, at: [x, y] page px; name = the mark's name): a click in a headless page, with a
+      mark at the send time. Headless pages only.
     """
     def go():
         _switch("recording", action)
@@ -820,7 +928,7 @@ async def recording(action: str, target: dict | None = None, id: str = "", fps: 
             recorders[bid] = r
             return {"buffer_id": bid, "target": r.info, "fps": r.fps, "seconds": r.ring_s,
                     "display_refresh_hz": r.refresh, "backend": r.backend.get("backend")}
-        if action == "key":
+        if action in ("key", "click"):
             policy.require("keys")
         r = _rec(_need(id, "id (a recording_id or buffer_id)", action))
         if action == "stop":
@@ -846,13 +954,28 @@ async def recording(action: str, target: dict | None = None, id: str = "", fps: 
             return _clip_result(clip, {"buffer_still_running": not stop})
         if action == "mark":
             return {"mark": _need(name, "name", action), "wall": iso(r.mark(name))}
+        if action == "click":
+            if not plat.is_headless(r.hwnd):
+                raise UsageError("click goes to a headless page only; for a desktop window, click with your own tool "
+                                 "and set a mark (action \"mark\") at the same moment")
+            if not isinstance(at, (list, tuple)) or len(at) != 2:
+                raise UsageError("click needs at: [x, y] in page px (px of the page's captures)")
+            x, y = validate.number(at[0], "at x"), validate.number(at[1], "at y")
+            wall = time.time()
+            done = plat.headless.click(r.hwnd, x, y)
+            mark_name = name or "click"
+            r.mark(mark_name, wall)
+            return {"mark": mark_name, "wall": iso(wall), "click": done,
+                    "note": "dispatched to the page; check the recording to confirm it reacted"}
         _need(key, "key", action)
+        policy.require_desktop("desktop_keys", r.hwnd)
         wall = time.time()
         plat.post_key(r.hwnd, key)
         mark_name = name or f"key_{key}"
         r.mark(mark_name, wall)
         return {"mark": mark_name, "wall": iso(wall), "key": key,
-                "note": "posted to the window's message queue; check the recording to confirm the app reacted"}
+                "note": ("dispatched to the headless page" if plat.is_headless(r.hwnd) else
+                         "posted to the window's message queue") + "; check the recording to confirm the app reacted"}
     return await _run(go)
 
 

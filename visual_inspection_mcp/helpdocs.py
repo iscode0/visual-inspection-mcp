@@ -33,7 +33,9 @@ import re
 LAUNCH, STILL, LAYOUT, SEQUENCE, VIDEO, VIDEO_B, RECORDING, BUFFER = (
     "l_806f9c", "c_ad0de1f1", "c_e65c8b60", "c_74066dff", "c_dc0f4feb", "c_5b1e77a2", "r_1", "b_1")
 FEED, FEED_B = "c_f3ed0a11", "c_f3ed0b22"      # two values feeds
+HEADLESS, HEADLESS_REC = "l_4e7a2b", "r_2"     # a headless page, and a recording of it
 WIN = {"launch": LAUNCH}
+PAGE = {"launch": HEADLESS}
 
 # A tool whose one argument picks what it does: {tool: (argument, values)}. The server refuses any other
 # value, and each value has a topic "tool.value".
@@ -44,7 +46,7 @@ SWITCHES: dict[str, tuple[str, tuple[str, ...]]] = {
     "inspect_geometry": ("find", ("boxes", "seams", "flicker")),
     "compare_screenshots": ("mode", ("before_after", "reference")),
     "screenshot_sequence": ("action", ("start", "shot", "end")),
-    "recording": ("action", ("start", "stop", "buffer_start", "buffer_save", "mark", "key")),
+    "recording": ("action", ("start", "stop", "buffer_start", "buffer_save", "mark", "key", "click")),
     "feed": ("action", ("open", "status", "sample", "close")),
 }
 
@@ -150,6 +152,7 @@ _t("image", "The image reference of screenshot and the inspect tools: a source (
                   "the last capture of this window), or {\"mode\", \"index\", \"tol\", \"min_size\", \"merge_gap\"}. Best-effort."),
        ("trim", "true: crop to the subject on a uniform background."),
        ("pad", "px added round the crop."),
+       ("full_page", "live target, headless page only: true captures the whole document, past the viewport."),
    ],
    example=("inspect_zoom", {"image": {"capture_id": STILL, "region": [870, 34, 28, 30]}, "factor": 12}),
    mistakes=[
@@ -203,13 +206,19 @@ _t("keyframes", "The moment a video question is aimed at: {\"video_s\"} | {\"wal
    ],
    related=["recording.mark", "analyze_video.windows", "track_motion", "motion_image"])
 
-_t("hooks", "The hooks of screenshot_batch: what is run before each shot (js, viewport, shell, http)",
+_t("hooks", "The hooks of screenshot_batch: what is run before each shot (js, viewport, key, click, shell, http)",
    """A hook is the `action` of a step, or the call's `hook`, used by every step that has no action of
-   its own. In the call's hook, {field} is replaced by that field of the step and {json} by the whole
-   step. Nothing is run unless you pass a hook.""",
+   its own (screenshot_sequence's shot takes one too, as `hook`). In the call's hook, {field} is replaced
+   by that field of the step and {json} by the whole step. Nothing is run unless you pass a hook.""",
    within=("screenshot_batch", "steps"),
    options=[
-       ("type", "\"js\" | \"viewport\" | \"shell\" | \"http\"."),
+       ("type", "\"js\" | \"viewport\" | \"key\" | \"click\" | \"shell\" | \"http\". {\"key\": \"space\"} and "
+                "{\"click\": [x, y]} need no type."),
+       ("key", "key: a key name (\"space\", \"enter\", \"left\", \"f1\", ...) or one character. Posted to a desktop "
+               "window without the focus, or dispatched to a headless page, which then counts as drawn after two "
+               "animation frames."),
+       ("at", "click: [x, y] in page px of a headless page (the px of its captures). Headless pages only; "
+              "\"button\": \"left\" | \"middle\" | \"right\", \"count\": 2 for a double click."),
        ("expression", "js: JavaScript evaluated in the page of a browser that launch opened. A returned promise "
                       "is awaited, then two animation frames. {field} values are written as JSON, so a string "
                       "arrives quoted."),
@@ -224,6 +233,7 @@ _t("hooks", "The hooks of screenshot_batch: what is run before each shot (js, vi
        "shell and http hooks are refused unless the server's owner allows them (help(\"security\")); the error "
        "names the setting.",
        "A js hook needs a browser page opened by launch with devtools on (the default).",
+       "A click hook on a desktop window is refused: use your own clicking tool at the screen px pins gives.",
        "Writing \"show('{state}')\" in a js hook quotes twice: {state} already arrives as \"list\".",
    ],
    related=["screenshot_batch.steps", "security", "screenshot_sequence"])
@@ -235,7 +245,8 @@ _t("coordinates", "Which numbers mean what: native px, fractions, smaller pictur
    factor. Every capture of a window also reports `screen`: physical screen px = screen.origin + native
    px. pins(action="get") does that arithmetic and returns each position as `screen` (for SetCursorPos
    or SendInput) and `in_monitor` (for a tool that clicks in the px of its own screenshot of that
-   monitor).""",
+   monitor). A headless page has no screen: its `screen` is null, and pins gives page_css (CSS px of the
+   viewport) beside the page px, which is what a click step takes.""",
    example=("pins", {"action": "get", "image": {"capture_id": STILL}, "pins": {"p": [906, 59]}}),
    mistakes=[
        "Clicking at px read off a scale 0.25 overview misses by a factor of 4: convert first (to_native, "
@@ -251,10 +262,12 @@ _t("security", "What a client can do through this server, what is off by default
    """The server acts with the rights of the person who runs it. Off by default: shell hooks and http
    hooks in screenshot_batch, and file paths outside the allowed folders (the folder the server was
    started in, the captures folder, and VISUAL_INSPECTION_PATHS). On by default: starting programs
-   (launch exe), JavaScript in a launched page (js hooks, the camera helper), posted keys, the DevTools
-   port of a launched browser (127.0.0.1 only), and saving a pins layout file. The owner changes these
+   (launch exe), JavaScript in a launched page (js hooks, the camera helper), posted keys and clicks in a
+   headless page, the DevTools port of a launched browser (127.0.0.1 only; a headless page has one too,
+   and needs it), and saving a pins layout file. The owner changes these
    with VISUAL_INSPECTION_ALLOW and VISUAL_INSPECTION_DENY (shell_hooks, http_hooks, any_path, feeds, exe,
-   js, keys, devtools, save). feeds (off by default) is the feed endpoint: a listener on 127.0.0.1 that
+   js, keys, devtools, save, and for the desktop visible_launch, desktop_windows, desktop_keys,
+   window_moves, which remote mode turns off: see help("remote")). feeds (off by default) is the feed endpoint: a listener on 127.0.0.1 that
    other programs push samples to, with one token per feed; status.policy.open_endpoints lists the
    listeners that are open. A file feed follows the folder rules; an FFmpeg feed input counts as exe. A refused call says which setting applies; status.policy lists what is in
    force. An agent cannot change them: ask the user.
@@ -269,7 +282,49 @@ _t("security", "What a client can do through this server, what is off by default
        "pins(action=\"save\") writes a file in the user's project: ask the user first.",
        "launch(devtools=false) closes the port for one launch, and with it elements, js hooks and viewport checks.",
    ],
-   related=["status", "hooks", "pins.save", "launch"])
+   related=["status", "hooks", "pins.save", "launch", "remote"])
+
+_t("remote", "Remote mode: the tools over HTTP for an agent elsewhere, with a bearer token and a narrow profile",
+   """For the server's owner. python -m visual_inspection_mcp --transport http [--port N] serves MCP
+   Streamable HTTP on 127.0.0.1 only (a tunnel such as Cloudflare Tunnel or Tailscale Funnel makes it
+   reachable; set VISUAL_INSPECTION_REMOTE_HOSTS to the tunnel's host name, else a 421). Every request needs
+   Authorization: Bearer <token>: VISUAL_INSPECTION_REMOTE_TOKEN, or the remote_token file in the data
+   folder, made and printed once on the first start; --new-token rotates it. The remote profile: headless
+   pages are on (launch opens pages headless by default); off are visible_launch, exe, desktop_windows
+   (list_windows shows no desktop window), desktop_keys, window_moves, save, shell and HTTP hooks, and file
+   paths outside the clip folder and VISUAL_INSPECTION_PATHS (not the start folder). The owner widens it with
+   VISUAL_INSPECTION_ALLOW, and lets chosen windows through with VISUAL_INSPECTION_REMOTE_WINDOWS
+   ("process:notepad.exe;title:*My App*": wildcards, whole title or process name). Limits per token and
+   minute: 300 requests, 64 MB of pictures (429), 8 sessions (503), 1 MB bodies (413), each a
+   VISUAL_INSPECTION_REMOTE_* setting. status.remote shows the port, hosts, sessions, limits and recent
+   refusals; status.policy.mode is "remote". An agent cannot change any of it: ask the user.""",
+   example=("status", {"errors": 0}),
+   mistakes=[
+       "A refusal that says \"remote profile\" is a setting of the server's owner, not an error in the call: use "
+       "a headless page (launch(url, headless=true)), or ask the user to widen the profile.",
+       "A desktop window target fails with \"no window that this server shows a remote client matches\": the "
+       "profile hides it; it may well be open.",
+       "A file path in the server's start folder is refused in remote mode: put the file into a folder in "
+       "VISUAL_INSPECTION_PATHS.",
+   ],
+   related=["remote.pictures", "security", "status", "headless", "launch"])
+
+_t("remote.pictures", "In remote mode: fetch a result's pictures by their url (bearer token) or as capture:// resources",
+   """Replies carry no pictures. Every picture path in a result also has a url ("path" -> "url",
+   "crop_path" -> "crop_url"): GET it with the same Authorization: Bearer <token> header the MCP client
+   uses. It is whole when the owner set VISUAL_INSPECTION_REMOTE_BASE_URL; otherwise it is /files/<capture_id>/<file>
+   on the server's address (the MCP endpoint without /mcp), and the result's url_hint says so. A client that
+   reads MCP resources can read capture://<capture_id>/<file name> instead (PNG). The picture is the file as
+   stored: ask for a smaller one with `out` ({"scale": 0.25}) when it is made. Each pull keeps the capture
+   another ttl_s.""",
+   example=("screenshot", {"image": {"target": PAGE}, "out": {"scale": 0.5}}),
+   mistakes=[
+       "Fetching the url without the token gets a 401; the server never serves pictures without it.",
+       "A url of a capture that has expired (10 minutes after its last use) is a 404: keep=true, or capture again.",
+       "Asking for a full-size picture you will not look at closely: use out.scale for the overview, then crop "
+       "the same capture_id.",
+   ],
+   related=["remote", "out", "workflows.coarse_to_fine", "screenshot"])
 
 _t("troubleshooting", "When a result looks wrong or a call fails: what to check first",
    """Start with status: features says which recommended pieces are missing (FFmpeg, the capture backend,
@@ -433,8 +488,8 @@ _t("list_windows.unpark", "Bring a parked window back to where it was",
 
 _t("launch", "Opens a URL, a file or a program in a window, out of the way and without taking the focus",
    """Give exactly one of url, file and exe. A url or file opens in a Chromium-family browser with a
-   throwaway profile and the flags that keep a covered page at full speed. The result's `target` goes
-   straight into any other tool.""",
+   throwaway profile and the flags that keep a covered page at full speed, or with headless=true as a
+   page no desktop shows (help("headless")). The result's `target` goes straight into any other tool.""",
    options=[
        ("url", "http, https, file, about or data."),
        ("file", "a local file, opened in the browser. query is appended, e.g. \"?demo\"."),
@@ -448,6 +503,9 @@ _t("launch", "Opens a URL, a file or a program in a window, out of the way and w
        ("wait_title", "wait for a window whose title contains this (a program that opens a splash screen first)."),
        ("timeout_s", "how long to wait for the window (default 20)."),
        ("query", "appended to a file's URL."),
+       ("headless", "true: a headless page (no window; size is its viewport in CSS px, default 1280 x 800). "
+                    "Omitted: VISUAL_INSPECTION_HEADLESS decides (auto: headless only without a desktop)."),
+       ("dpr", "a headless page's device pixel ratio (default 1); captures are CSS px x dpr."),
    ],
    example={"file": "C:/work/demo/index.html", "size": [960, 680]},
    mistakes=[
@@ -455,8 +513,29 @@ _t("launch", "Opens a URL, a file or a program in a window, out of the way and w
        "A file outside the allowed folders is refused (help(\"security\")).",
        "Forgetting manage(action=\"close\"): the window stays open until the session ends.",
        "Opening a page by hand instead: a covered browser window then throttles itself.",
+       "headless with exe, or dpr on a visible window: both are refused.",
    ],
-   related=["target", "manage.close", "security", "list_windows"])
+   related=["target", "headless", "manage.close", "security", "list_windows"])
+
+_t("headless", "Headless pages: a web page no desktop shows, with the same tools, exact pixels, keys and clicks",
+   """launch(url or file, headless=true) opens the page in a browser with no window: nothing appears,
+   nothing is placed, the focus is never touched, and a server with no desktop (a container, CI) works
+   too. VISUAL_INSPECTION_HEADLESS in the server's environment sets the default: auto (headless only where
+   there is no desktop), always (every page, and a visible one is refused) or never. Every tool works on
+   it: screenshots are exact PNG (image "full_page": true takes the whole document), viewport sizes are set
+   directly ({"width", "height", "dpr", "mobile"}), recordings come from the browser's screencast (JPEG at
+   quality 100, change-driven, frame times from the browser's own timestamps; capture_health.clock.fit),
+   keys reach the page without the focus, and a click goes in with {"click": [x, y]} in page px (a
+   sequence or batch hook, or recording action "click"). Nothing covers or throttles it. Its rect is
+   (0, 0, width x dpr, height x dpr) and there are no screen coordinates.""",
+   example=("launch", {"file": "C:/work/demo/index.html", "headless": True, "size": [960, 680]}),
+   mistakes=[
+       "Looking for it on the desktop or clicking it with a desktop tool: it is not on any screen. Use hooks "
+       "{\"click\": [x, y]} and {\"key\": ...}.",
+       "Reading a recording's frames as exact: they are JPEG; take a screenshot for exact pixels.",
+       "devtools=false or a denied DevTools port: a headless page is reached only through it, so it is refused.",
+   ],
+   related=["launch", "hooks", "recording.click", "coordinates", "security"])
 
 _t("manage", "Closes what `launch` opened, deletes stored captures, or keeps them longer",
    options=[
@@ -507,7 +586,8 @@ _t("screenshot", "Captures a window, opens an image file or takes a video frame,
    options=[
        ("image", "the image reference: source and crop. See help(\"image\")."),
        ("viewport", "resize the real window first so its page or client area has this size, capture, put it back: "
-                    "\"mobile\", \"tablet\", \"laptop\", \"hd\", \"desktop\", \"WxH\" or \"16:9\"."),
+                    "\"mobile\", \"tablet\", \"laptop\", \"hd\", \"desktop\", \"WxH\" or \"16:9\". A headless page's "
+                    "viewport is set directly, and may be {\"width\", \"height\", \"dpr\", \"mobile\"}."),
        ("out", "{\"scale\": 0.25} for a cheap first look. See help(\"out\")."),
        ("keep", "true: never auto-delete."),
        ("ttl_s", "seconds it lives after its last use (default 600)."),
@@ -517,8 +597,9 @@ _t("screenshot", "Captures a window, opens an image file or takes a video frame,
        "Reading the native picture of a large window when an overview would do: start with out.scale 0.25.",
        "Capturing again instead of cropping the stored capture.",
        "viewport acts on a live target only: with a capture_id nothing is resized.",
+       "image \"full_page\": true works on a headless page only; a window shows only what fits in it.",
    ],
-   related=["image", "out", "workflows.coarse_to_fine", "inspect_layout", "screenshot_sequence"])
+   related=["image", "out", "workflows.coarse_to_fine", "inspect_layout", "screenshot_sequence", "headless"])
 
 _t("inspect_layout", "Splits a window into numbered regions, or lists page elements and desktop controls with their boxes",
    "Two uses: a map of everything (the default), or only a list of elements (`elements`).",
@@ -906,7 +987,7 @@ _t("screenshot_sequence.start", "Open a sequence on a window and store a baselin
    example={"action": "start", "target": WIN, "first_shot": "list"},
    mistakes=[
        "Unknown keys in defaults or first_shot are refused.",
-       "Nothing is run in the app: you change it yourself between shots.",
+       "Nothing is run in the app unless a shot has a hook: you change it yourself between shots.",
        "An abandoned sequence expires like any capture; status lists the open ones.",
    ],
    related=["screenshot_sequence.shot", "workflows.caller_driven_sequence"])
@@ -920,6 +1001,8 @@ _t("screenshot_sequence.shot", "Wait until the window shows something new and ho
        ("capture", "this shot's crop: {\"region\" | \"anchor\" | \"element\" | \"detect\", \"pad\", \"trim\"}. Default: a "
                    "browser's page area, else the client area; a pins scope applies."),
        ("out", "{\"scale\", \"max_side\"}: also return a smaller view of the shot."),
+       ("hook", "an action run first, as in screenshot_batch: {\"key\": \"space\"}, {\"click\": [x, y]} (page px "
+                "of a headless page), {\"type\": \"js\", \"expression\"}. Without one you change the app yourself."),
    ],
    example={"action": "shot", "sequence_id": SEQUENCE, "label": "detail"},
    mistakes=[
@@ -1037,7 +1120,8 @@ _t("record_video", "Records one window for a fixed time",
        ("duration_s", "required: 0.2 to 120. Leave a second after the thing you want to see."),
        ("fps", "0 (default) = min(60, the fastest display's refresh rate). Higher values are clamped to it."),
        ("max_width", "downscale to this width in px; 0 = native. 960 makes the filmstrips of a large window cheaper."),
-       ("keys", "[{\"key\": \"space\", \"at_s\": 1.0, \"mark\": \"jump\"}]: post a key at that offset and store a mark."),
+       ("keys", "[{\"key\": \"space\", \"at_s\": 1.0, \"mark\": \"jump\"}]: post a key at that offset and store a mark "
+                "(a headless page gets it directly)."),
        ("keep", "true: never auto-delete."),
        ("ttl_s", "seconds it lives after its last use (default 600)."),
    ],
@@ -1052,10 +1136,10 @@ _t("record_video", "Records one window for a fixed time",
 
 _t("recording", "Start and stop a recording yourself, keep a rolling replay buffer, set marks, post keys",
    """Two kinds: a recording (start ... stop) writes everything; a replay buffer (buffer_start ...
-   buffer_save) keeps only the last seconds in memory, to save something after it happened. mark and
-   key work on both.""",
+   buffer_save) keeps only the last seconds in memory, to save something after it happened. mark, key
+   and click (headless pages) work on both.""",
    options=[
-       ("action", "\"start\" | \"stop\" | \"buffer_start\" | \"buffer_save\" | \"mark\" | \"key\"."),
+       ("action", "\"start\" | \"stop\" | \"buffer_start\" | \"buffer_save\" | \"mark\" | \"key\" | \"click\"."),
        ("target", "start, buffer_start: the window."),
        ("id", "the others: the recording_id or buffer_id."),
    ],
@@ -1138,10 +1222,24 @@ _t("recording.key", "Post a key press to the recorded window and store a mark at
    example={"action": "key", "id": RECORDING, "key": "space", "name": "jump"},
    mistakes=[
        "Apps that read raw input (many games) and browser pages without the focus do not react: check the "
-       "recording, or trigger a page with a js hook.",
+       "recording, or trigger a page with a js hook. A headless page gets the key directly.",
        "The server's owner can switch posted keys off (help(\"security\")).",
    ],
    related=["recording.mark", "keyframes", "record_video"])
+
+_t("recording.click", "Click a headless page that is being recorded and store a mark at the send time",
+   options=[
+       ("id", "required: the recording_id or buffer_id of a headless page."),
+       ("at", "required: [x, y] in page px (the px of the page's captures, CSS px x dpr)."),
+       ("name", "the mark's name (default \"click\")."),
+   ],
+   example={"action": "click", "id": HEADLESS_REC, "at": [480, 340], "name": "press"},
+   mistakes=[
+       "A desktop window is refused: click it with your own tool and set a mark (action \"mark\") at that moment.",
+       "Reading the position off a smaller picture: convert with its to_native first.",
+       "The server's owner can switch input off with the keys setting (help(\"security\")).",
+   ],
+   related=["headless", "recording.key", "recording.mark", "keyframes"])
 
 _t("import_video", "Opens an existing video file as a capture",
    options=[
@@ -1514,7 +1612,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                'frame': 0,
                'frame_video_ms': 0.0,
                'tokens': 898},
- 'hooks': {'capture_id': 'c_9b888eb8',
+ 'hooks': {'capture_id': 'c_d669ac74',
            'shots_taken': 2,
            'all_presented': True,
            'shots': [{'label': 'list', 'evidence': 'confirmed_unchanged', 'presented': True}],
@@ -1534,7 +1632,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                                           'save': True}}},
  'troubleshooting': {'features': {'ffmpeg': {'available': True}, 'browser': {'available': True}},
                      'log': {'recent': []}},
- 'list_windows': {'windows': [{'handle': 20709950,
+ 'list_windows': {'windows': [{'handle': 5112918,
                                'title': 'Help demo',
                                'process': 'chrome.exe',
                                'rect': [-1020, 620, 960, 680],
@@ -1564,6 +1662,11 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
             'foreground_unchanged': True,
             'launched_window_has_focus': False,
             'browser': {'name': 'Google Chrome'}},
+ 'headless': {'launch_id': 'l_4e7a2b',
+              'target': {'launch': 'l_4e7a2b'},
+              'headless': True,
+              'viewport': {'width': 960, 'height': 680, 'dpr': 1.0, 'mobile': False},
+              'rect': [0, 0, 960, 680]},
  'manage': {'closed': [{'launch_id': 'l_806f9c',
                         'closed': True,
                         'windows_asked_to_close': 1,
@@ -1574,7 +1677,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                               'windows_asked_to_close': 1,
                               'forced': False,
                               'profile_deleted': True}]},
- 'manage.release': {'released': ['c_30f31cea', 'c_21ee1392']},
+ 'manage.release': {'released': ['c_179d92ac', 'c_1ceeb1e8']},
  'manage.keep': {'capture_id': 'c_ad0de1f1', 'keep': True, 'expires_in_s': None},
  'status': {'features': {'capture': {'using': 'wgc'}, 'ffmpeg': {'available': True}},
             'tokens': {'formula': 'width x height / 750, after a side over 1568 px is scaled down'}},
@@ -1687,9 +1790,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                               'frames': 2,
                               'flicker_share': 0.0,
                               'changed_share': 0.0,
-                              'note': 'the window presented no new frame while it was watched: an app that does '
-                                      'not redraw cannot show flicker. Make it redraw (move the view a little, '
-                                      'or...'},
+                              'frames_presented_new': 2},
  'inspect_views': {'numbers': {'value': {'lightness_min': 14.2,
                                          'lightness_max': 100.0,
                                          'lightness_mean': 96.8,
@@ -1731,7 +1832,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
  'compare_screenshots.before_after': {'difference': {'identical': True, 'ssim': 1.0, 'changed_share': 0.0},
                                       'images': [{'what': 'size of the difference on a dim copy of a: blue small, '
                                                           'red = 0 of 255; white boxes are the changed regions',
-                                                  'path': '.../compare_04562906012_heatmap.png',
+                                                  'path': '.../compare_35863005012_heatmap.png',
                                                   'size': [960, 680],
                                                   'tokens': 870}]},
  'compare_screenshots.reference': {'alignment': {'method': 'phase correlation',
@@ -1739,7 +1840,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                                                  'reference_scale': 1.0},
                                    'difference': {'ssim': 1.0, 'changed_share': 0.0},
                                    'images': [{'what': 'b at 50% opacity over a, after alignment',
-                                               'path': '.../compare_04563022014_overlay.png',
+                                               'path': '.../compare_35863114014_overlay.png',
                                                'size': [960, 680],
                                                'tokens': 870}]},
  'screenshot_sequence': {'sequence_id': 'c_74066dff',
@@ -1756,7 +1857,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
  'screenshot_sequence.shot': {'label': 'detail',
                               'presented': True,
                               'evidence': 'changed',
-                              'wait_ms': 80.2,
+                              'wait_ms': 80.1,
                               'size': [960, 649],
                               'tokens': 830,
                               'use': {'capture_id': 'c_74066dff', 'shot': 'detail'},
@@ -1765,120 +1866,124 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                              'all_presented': True,
                              'shots': [{'label': 'list', 'evidence': 'not_waited'}],
                              'sheet': {'size': [968, 1340], 'tokens': 1729}},
- 'screenshot_batch': {'capture_id': 'c_d4e5e175',
+ 'screenshot_batch': {'capture_id': 'c_fbb0dcad',
                       'shots_taken': 4,
                       'all_presented': True,
                       'identical_shots': [],
-                      'shots': [{'label': 'list', 'evidence': 'changed', 'wait_ms': 80.3}],
+                      'shots': [{'label': 'list', 'evidence': 'changed', 'wait_ms': 81.6}],
                       'sheet': {'size': [1028, 728], 'tokens': 997}},
- 'screenshot_batch.steps': {'capture_id': 'c_9d4c3488',
+ 'screenshot_batch.steps': {'capture_id': 'c_ace18321',
                             'shots_taken': 4,
                             'all_presented': True,
                             'identical_shots': [],
-                            'shots': [{'label': 'list', 'evidence': 'confirmed_unchanged', 'wait_ms': 81.1}],
+                            'shots': [{'label': 'list', 'evidence': 'confirmed_unchanged', 'wait_ms': 80.3}],
                             'sheet': {'size': [1028, 728], 'tokens': 997}},
  'screenshot_batch.camera': {'shots_taken': 4,
                              'framing': {'fov_deg': 35.0, 'distance': 6.336},
                              'shots': [{'label': 'turn_000', 'evidence': 'changed'}],
                              'sheet': {'size': [612, 342], 'tokens': 279}},
- 'screenshot_batch.timed': {'capture_id': 'c_cd715415',
-                            'video_capture_id': 'c_cd715415',
+ 'screenshot_batch.timed': {'capture_id': 'c_4e791f9c',
+                            'video_capture_id': 'c_4e791f9c',
                             'start': {'source': "returned by the start hook (the app's own clock reading)",
                                       'uncertainty_ms': 0.0},
-                            'recorded': {'fps_active': 64.1},
-                            'max_abs_frame_minus_asked_ms': 7.71,
+                            'recorded': {'fps_active': 64.07},
+                            'max_abs_frame_minus_asked_ms': 4.38,
                             'shots': [{'label': 't_0.1s'}],
                             'sheet': {'tokens': 1998}},
  'record_video': {'capture_id': 'c_dc0f4feb',
-                  'frames': 32,
-                  'duration_s': 1.063,
+                  'frames': 35,
+                  'duration_s': 1.096,
                   'size': [960, 680],
                   'marks': {},
                   'expires_in_s': 600.0,
-                  'capture_health': {'fps_active': 37.42, 'idle_share': 0.271}},
+                  'capture_health': {'fps_active': 39.79, 'idle_share': 0.266}},
  'recording': {'recording_id': 'r_1', 'fps': 60.0, 'display_refresh_hz': 60, 'backend': 'wgc'},
  'recording.start': {'recording_id': 'r_1', 'fps': 60.0, 'display_refresh_hz': 60, 'backend': 'wgc'},
  'recording.stop': {'capture_id': 'c_dc0f4feb',
                     'frames': 68,
-                    'duration_s': 1.146,
+                    'duration_s': 1.121,
                     'size': [960, 680],
                     'marks': {},
                     'expires_in_s': 600.0,
-                    'capture_health': {'fps_active': 64.13, 'idle_share': 0.102}},
+                    'capture_health': {'fps_active': 59.78, 'idle_share': 0.0}},
  'recording.buffer_start': {'buffer_id': 'b_1', 'fps': 60.0, 'seconds': 10.0},
  'recording.buffer_save': {'capture_id': 'c_dc0f4feb',
-                           'frames': 72,
-                           'duration_s': 1.125,
+                           'frames': 73,
+                           'duration_s': 1.133,
                            'size': [960, 680],
                            'marks': {},
                            'expires_in_s': 600.0,
-                           'capture_health': {'fps_active': 63.11, 'idle_share': 0.0}},
- 'recording.mark': {'mark': 'open', 'wall': '2026-01-15T03:22:54.625+00:00'},
+                           'capture_health': {'fps_active': 63.53, 'idle_share': -0.0}},
+ 'recording.mark': {'mark': 'open', 'wall': '2026-01-15T12:04:34.585+00:00'},
  'recording.key': {'mark': 'jump',
-                   'wall': '2026-01-15T03:22:54.626+00:00',
+                   'wall': '2026-01-15T12:04:34.587+00:00',
                    'key': 'space',
                    'note': "posted to the window's message queue; check the recording to confirm the app reacted"},
+ 'recording.click': {'mark': 'press',
+                     'wall': '2026-01-15T12:04:35.316+00:00',
+                     'click': {'page_px': [480.0, 340.0], 'page_css': [480.0, 340.0], 'button': 'left'},
+                     'note': 'dispatched to the page; check the recording to confirm it reacted'},
  'import_video': {'capture_id': 'c_dc0f4feb',
                   'frames': 300,
                   'duration_s': 4.983,
                   'size': [640, 480],
                   'source': {'kind': 'file'}},
- 'video_frame': {'frame': 122,
-                 'frame_video_ms': 2491.7,
+ 'video_frame': {'frame': 123,
+                 'frame_video_ms': 2487.6,
                  'tokens': 898,
                  'keyframe': {'inside_clip': True},
                  'region': {'px': [643, 442, 173, 61], 'share_of_frame': 0.016}},
  'analyze_video': {'windows': [{'verdict': 'found',
-                                'reason': 'motion at f1 (600.0 ms, +104.5 ms from the keyframe, lasting 1387.5 ms '
-                                          '/ 90 frames)',
+                                'reason': 'motion at f1 (583.3 ms, +88.8 ms from the keyframe, lasting 1404.2 ms / '
+                                          '91 frames)',
                                 'event': {'kind': 'motion',
-                                          'onset_video_ms': 600.0,
-                                          'offset_from_keyframe_ms': 104.5,
+                                          'onset_video_ms': 583.3,
+                                          'offset_from_keyframe_ms': 88.8,
                                           'onset_uncertainty_ms': 16.7,
-                                          'duration_ms': 1387.5},
-                                'filmstrip': {'path': '.../strip_1_open_804579413.png'}}]},
+                                          'duration_ms': 1404.2},
+                                'filmstrip': {'path': '.../strip_1_open_835880078.png'}}]},
  'analyze_video.windows': {'windows': [{'verdict': 'found',
-                                        'reason': 'motion at f1 (600.0 ms, +104.5 ms from the keyframe, lasting '
-                                                  '1387.5 ms / 90 frames)',
+                                        'reason': 'motion at f1 (583.3 ms, +88.8 ms from the keyframe, lasting '
+                                                  '1404.2 ms / 91 frames)',
                                         'event': {'kind': 'motion',
-                                                  'onset_video_ms': 600.0,
-                                                  'offset_from_keyframe_ms': 104.5,
+                                                  'onset_video_ms': 583.3,
+                                                  'offset_from_keyframe_ms': 88.8,
                                                   'onset_uncertainty_ms': 16.7,
-                                                  'duration_ms': 1387.5},
-                                        'filmstrip': {'path': '.../strip_1_open_804580126.png'}}]},
+                                                  'duration_ms': 1404.2},
+                                        'filmstrip': {'path': '.../strip_1_open_835880843.png'}}]},
  'analyze_video.order': {'result': 'pass',
                          'gap_ms': 75.0,
                          'gap_uncertainty_ms': 29.2,
                          'marginal': False,
-                         'statement': 'A at f1 (600.0 ms), B at f6 (675.0 ms): B is +75.0 ms (+5 frames) after A; '
+                         'statement': 'A at f1 (583.3 ms), B at f6 (658.3 ms): B is +75.0 ms (+5 frames) after A; '
                                       'required 0 to 500 ms: PASS'},
  'compare_videos': {'windows': [{'difference': {'verdicts': ['found', 'found'],
-                                                'onset_ms': [104.5, 122.6],
-                                                'onset_shift_ms': 18.1,
+                                                'onset_ms': [88.8, 106.0],
+                                                'onset_shift_ms': 17.2,
                                                 'shift_uncertainty_ms': 33.4,
-                                                'summary': 'in B the event starts +18.1 ms relative to A (±33.4 '
+                                                'summary': 'in B the event starts +17.2 ms relative to A (±33.4 '
                                                            'ms); within timing uncertainty'}}]},
  'track_motion': {'verdict': 'tracked',
-                  'track': {'displacement_px': [-104.54, -0.05]},
-                  'motion': {'max_speed_px_s': 3376.5},
+                  'track': {'displacement_px': [-121.03, -0.05]},
+                  'motion': {'max_speed_px_s': 3473.5},
                   'spring': {'natural_frequency_hz': 2.2,
                              'damping_ratio': 0.25,
                              'regime': 'under-damped',
                              'overshoots': 3,
-                             'settle_time_ms': 1358.4,
+                             'settle_time_ms': 1341.7,
                              'fit_quality': 'good'}},
  'motion_image': {'verdict': 'ok',
                   'kind': 'kymograph',
-                  'size': [542, 314],
-                  'tokens': 226,
-                  'ms_per_row': 5.169,
+                  'size': [542, 317],
+                  'tokens': 229,
+                  'ms_per_row': 5.173,
                   'how_to_read': 'each row is one moment, top = start of the window. A thing moving along the line '
                                  'draws a slanted streak (steeper = slower), a still thing a vertica...'},
  'motion_image.kymograph': {'verdict': 'ok',
                             'kind': 'kymograph',
-                            'size': [542, 314],
-                            'tokens': 226,
-                            'ms_per_row': 5.169,
+                            'size': [542, 317],
+                            'tokens': 229,
+                            'ms_per_row': 5.173,
                             'how_to_read': 'each row is one moment, top = start of the window. A thing moving '
                                            'along the line draws a slanted streak (steeper = slower), a still '
                                            'thing a vertica...'},
@@ -1886,7 +1991,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                         'kind': 'onion',
                         'size': [465, 560],
                         'tokens': 347,
-                        'frames': [1, 7, 13, 20, 26, 32]},
+                        'frames': [1, 7, 14, 20, 27, 33]},
  'feed': {'capture_id': 'c_f3ed0a11',
           'kind': 'values',
           'state': 'open',
@@ -1907,9 +2012,9 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                  'samples': 720,
                  'clock': {'mode': 'sender', 'method': 'epoch', 'error_ms': 0.15}},
  'feed.sample': {'of': 720,
-                 'samples': [{'wall': '2026-01-15T03:22:53.313+00:00',
+                 'samples': [{'wall': '2026-01-15T12:04:34.270+00:00',
                               't_ms': 5975.0,
-                              'sender_t': 1796804573.314,
+                              'sender_t': 1796835874.271,
                               'x': 252.123}]},
  'feed.close': {'capture_id': 'c_f3ed0a11',
                 'state': 'closed',
@@ -1933,7 +2038,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
 # ------------------------------------------------------------------ reading the topics
 
 GROUPS = (("Subjects", lambda n: n in ("target", "image", "out", "keyframes", "hooks", "coordinates", "security",
-                                       "troubleshooting") or n.startswith("feeds.")),
+                                       "troubleshooting", "headless", "remote") or n.startswith(("feeds.", "remote."))),
           ("Workflows", lambda n: n.startswith("workflows.")))
 
 

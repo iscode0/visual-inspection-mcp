@@ -77,24 +77,32 @@ def fit(points: list[tuple[float, float, float]]) -> Mapping | None:
     t = np.array([p[0] for p in pts])
     y = np.array([p[1] - p[0] for p in pts])        # wall - t: offset, plus drift * t
     e = np.array([p[2] for p in pts])
-    wts = 1.0 / e ** 2
-    t_ref = float(np.average(t, weights=wts))
     med = float(np.median(e))
+    # A point's uncertainty is a bound (a round-trip midpoint is off by at most half the round trip), not a
+    # Gaussian spread, and the delay can be lopsided. Weighting by 1/e^2 alone let one lucky fast ping
+    # outweigh the rest hundreds of times and tilt the line (seen on Linux: 3000 ppm fitted as ~1500).
+    wts = 1.0 / np.maximum(e, 0.5 * med) ** 2
+    t_ref = float(np.average(t, weights=wts))
     if len(pts) == 1 or float(t.max() - t.min()) < 1.0:
         off = float(np.average(y, weights=wts))
         resid = y - off
         rms = float(np.sqrt(np.average(resid ** 2, weights=wts))) if len(pts) > 1 else 0.0
-        return Mapping("sync_offset", off, 0.0, t_ref, math.hypot(rms, med) + MIN_ERROR_S, len(pts), rms,
+        return Mapping("sync_offset", off, 0.0, t_ref, _bound(resid, e, rms, med), len(pts), rms,
                        "offset only: sync points span under a second, so drift is not fitted")
     x = t - t_ref
     A = np.stack([np.ones_like(x), x], 1) * np.sqrt(wts)[:, None]
     (off, drift), *_ = np.linalg.lstsq(A, y * np.sqrt(wts), rcond=None)
     resid = y - (off + drift * x)
     rms = float(np.sqrt(np.average(resid ** 2, weights=wts)))
-    # a fitted line is about as good as its scatter and as the points it rests on; with two points the
-    # scatter is zero by construction, so the points' own uncertainty is what is left
-    err = math.hypot(rms, med) + MIN_ERROR_S
-    return Mapping("sync_fit", float(off), float(drift), t_ref, err, len(pts), rms)
+    return Mapping("sync_fit", float(off), float(drift), t_ref, _bound(resid, e, rms, med), len(pts), rms)
+
+
+def _bound(resid: np.ndarray, e: np.ndarray, rms: float, med: float) -> float:
+    """The stated error of a mapping: at each sync point the truth lies within that point's own uncertainty
+    of the measured value, so the line can be off by up to |residual| + uncertainty there. The largest of
+    those (and never less than the scatter combined with the typical uncertainty) is the bound."""
+    worst = float(np.max(np.abs(resid) + e)) if len(e) else 0.0
+    return max(worst, math.hypot(rms, med)) + MIN_ERROR_S
 
 
 def envelope(ta: np.ndarray, ts: np.ndarray) -> Mapping | None:

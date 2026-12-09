@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.3.0
+
+### Headless web pages, on any system
+
+- **`launch(url=... or file=..., headless=true)`** opens a page in a headless Chromium-family browser.
+  - No window appears, and every tool works on it: screenshots (exact PNG, `full_page`), the layout map, pins, sequences, recording, analysis and feeds.
+  - `size` and `dpr` set the viewport.
+  - Keys and clicks reach the page without the focus: `recording(action="click", at=[x, y])`, and `{"key"}` / `{"click"}` hooks.
+- **`VISUAL_INSPECTION_HEADLESS`** (`auto`, `always`, `never`) chooses the default. `auto` opens pages headless where there is no desktop.
+- **Linux and macOS:**
+  - The server now runs there and checks headless pages and image and video files. Native app windows there aren't supported yet.
+  - Linux was tested in a container. macOS uses the same code but hasn't been tested on a Mac.
+  - Installing there needs no Windows-only packages (OpenCV is the headless build off Windows).
+  - Data folders follow each system's convention.
+  - As root in a container, the browser gets `--no-sandbox` and, with a small `/dev/shm`, `--disable-dev-shm-usage`; `status` says so.
+
+### Remote use (optional)
+
+- **`python -m visual_inspection_mcp --transport http`** serves the same tools over MCP Streamable HTTP, on `127.0.0.1` only, for agents in the cloud reached through your own tunnel.
+  - A bearer token is required on every request. It is made on the first start; `--new-token` replaces it.
+  - The Host is checked, so set `VISUAL_INSPECTION_REMOTE_HOSTS` to the tunnel's public name.
+- **A narrow remote profile by default:** headless pages only. Desktop windows, visible browsers, programs, window moves, saving, hooks and outside paths are off. `VISUAL_INSPECTION_ALLOW` and `VISUAL_INSPECTION_REMOTE_WINDOWS` widen it.
+- **Pictures are fetched by the agent:** each picture path gets a `url` (`/files/<capture_id>/<file>`, same token), and `capture://` MCP resources are offered too.
+- **Limits:** rate limits per token, a session cap, and a body size cap.
+- **Logging and status:** one log line per request, never the token. Remote `status` shows no log text or local paths.
+
+### Fixed
+
+- **Linux:** recordings, the replay buffer and frames feeds closed FFmpeg's input before waiting for it. That works on Windows, but on Linux every recording was discarded.
+- **Feed clock:**
+  - The endpoint sends replies without delay (`TCP_NODELAY`).
+  - The fit no longer lets one fast round trip tilt the line.
+  - The stated clock error is now a true bound (worst residual plus that point's uncertainty). Before, it could understate the error.
+- **A headless launch with a malformed `placement`** is refused instead of ignored.
+
+### Docs
+
+- **README:** a plain-language section, "Where it runs, and what it can see". The server checks what the machine it runs on shows; what you're building doesn't matter.
+
 ## 0.2.0
 
 ### Feeds

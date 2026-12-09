@@ -2,12 +2,12 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
-![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-lightgrey.svg)
+![Runs on: Windows, Linux, macOS](https://img.shields.io/badge/runs%20on-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)
 ![MCP server](https://img.shields.io/badge/MCP-server-green.svg)
 
-**An MCP server that gives AI coding agents eyes on your app: screenshots, screen recording, and measured visual checks of any application window.** It works with Claude Code, Cursor, and any other MCP client, and runs entirely on your machine.
+**An MCP server that gives AI coding agents eyes on your app: screenshots, screen recording, and measured visual checks of any application window.** It works with Claude Code, Cursor, and any other MCP client, and runs on your own computer.
 
-An agent that changes a user interface usually can't see the result. With this server it can take a screenshot of one window, measure colours, sizes, gaps and alignment in it, record the window, and find out when something happened in the recording and how it moved. There is no AI model inside: results are measurements, plus small pictures the agent reads itself. Everything runs on your computer and nothing is uploaded.
+An agent that changes a user interface usually can't see the result. With this server it can take a screenshot of one window, measure colours, sizes, gaps and alignment in it, record the window, and find out when something happened in the recording and how it moved. There is no AI model inside: results are measurements, plus small pictures the agent reads itself. Nothing is uploaded, unless you choose to let a cloud agent connect ([Remote use](#remote-use)).
 
 ("Visual inspection" here means an agent looking at app windows. It has nothing to do with factory defect detection.)
 
@@ -20,6 +20,8 @@ An agent that changes a user interface usually can't see the result. With this s
 - **Sequences:** one screenshot after each change to the app, returned as a labelled contact sheet.
 - **Video of one window**, with frame times from the compositor. `analyze_video` answers when something appeared, flashed, moved or froze. `track_motion` follows a region and fits a spring to it (overshoot, settle time, damping). `motion_image` draws a kymograph or an onion skin.
 - **Polite launching:** `launch` opens a URL, a file or a program on a monitor you aren't using, without taking the focus, and `manage` closes it again.
+- **Headless web pages:** a real browser page that no screen shows. Every tool works on it, nothing pops up, and it runs on Windows, Linux and macOS, including containers and CI.
+- **Remote use (optional):** an agent in the cloud can connect to the server on your computer over HTTPS, with a token and a deliberately narrow set of permissions.
 - **Places you can name:** pins, regions and a 3×3 drill-down grid, each convertible to screen coordinates for a clicking tool.
 - **Feeds:** your app's own data (events, values such as a camera position, rendered frames, audio) streamed in from a file, FFmpeg, or a local endpoint, on the same clock as the recordings. `compare_feeds` shows where two streams disagree, by how much and when, for example a camera position the engine reports against where the object moved on screen.
 
@@ -32,15 +34,34 @@ An agent that changes a user interface usually can't see the result. With this s
 - **Internals against the screen:** an app's or engine's own state (events, positions, physics values) lined up with what was actually drawn, to find lag, judder or logs that say all is well while the screen says otherwise.
 - **Computer use:** numbered layout maps, pins and a drill-down grid that convert to screen coordinates for clicking.
 
+## Where it runs, and what it can see
+
+The server is a program that runs on one computer, and **it can only see what that computer shows.** So install it on the machine where the app you want to check is on screen (or would be, for a headless page). What you're *building* doesn't matter: a website, a game or an app made for any system can be checked, as long as it runs on a machine the server supports.
+
+| The server runs on | It can check |
+|---|---|
+| **Windows 10 (1903 or later) or Windows 11** | Any app window on that PC, web pages (in a visible browser window or a headless one), and image and video files |
+| **macOS or Linux**, including containers and CI | Web pages in a headless browser, and image and video files. Native app windows aren't supported yet (potentially coming soon) |
+
+**Examples:**
+- **Building a website on a Mac:** works. The agent opens the page headless and screenshots, measures and records it.
+- **Building a native Mac app on a Mac:** not yet. The server can't see macOS app windows.
+- **Building a Windows game, from any computer:** run the game and the server on a Windows PC.
+- **An agent in the cloud** (a hosted coding session, CI) has two options:
+  - **Run the server next to the agent, in the cloud machine.** It checks web pages the agent serves there. Nothing reaches your computer.
+  - **[Remote use](#remote-use):** the server runs on your PC and the agent connects to it over the internet. By default it can open and check headless pages only, not your desktop.
+
+The AI model and the MCP client can be anything. Only the server's location matters.
+
 ## Requirements
 
-- **Windows 10 (version 1903 or later) or Windows 11.** See [Platform support](#platform-support).
-- **Python 3.11 or later.** Tested on 3.11, 3.12 and 3.13.
-- **An MCP client** that runs stdio servers.
+- **Windows 10 (1903 or later) or 11, macOS, or Linux.** What each can check is in the table above.
+- **Python 3.11 or later.** Tested on 3.11, 3.12 and 3.13 on Windows, and on 3.12 on Linux. macOS uses the same code as Linux but hasn't been tested on a Mac yet; reports are welcome.
+- **An MCP client.** It starts the server over stdio, or connects over HTTP for [Remote use](#remote-use).
 
 ## Install
 
-Clone the repository, then install it into a virtual environment:
+Clone the repository, then install it into a virtual environment. On Windows:
 
 ```powershell
 git clone https://github.com/iscode0/visual-inspection-mcp.git
@@ -49,15 +70,17 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install ".[recommended]"
 ```
 
+On Linux or macOS the same steps work with `.venv/bin/python`; install Chromium (or Chrome) and FFmpeg from the system (`apt-get install chromium ffmpeg` on Debian or Ubuntu, `brew install ffmpeg` and Chrome on a Mac). In a container that runs as root, the browser is started with `--no-sandbox` (and `--disable-dev-shm-usage` when `/dev/shm` is small); `status` says which flags were added and why.
+
 **`.[recommended]` is the intended install:** the core plus the recommended packages below. Add FFmpeg and a Chromium-family browser (see [System dependencies](#system-dependencies)) for the full feature set. `pip install .` gives a minimal core that falls back where it has to. (`.[all]` is another name for `.[recommended]`.)
 
 ### Core packages
 
-Installed every time: `numpy`, `opencv-python`, and `mcp` (the MCP Python SDK).
+Installed every time: `numpy`, OpenCV (`opencv-python` on Windows, `opencv-python-headless` elsewhere), and `mcp` (the MCP Python SDK).
 
 ### Recommended Python packages
 
-Installed by `.[recommended]`. Each one still has a fallback if you leave it out:
+Installed by `.[recommended]` on Windows (on Linux and macOS it adds nothing). Each one still has a fallback if you leave it out:
 
 | Extra | Package | Used for | Without it |
 |---|---|---|---|
@@ -74,7 +97,7 @@ Both are recommended. They are separate programs: pip does not install them, and
 | Program | Used for | Without it |
 |---|---|---|
 | **FFmpeg and ffprobe**, 5.1 or later, on `PATH` (for example `winget install Gyan.FFmpeg`) | Recording, importing and reading video | Screenshots and image files still work |
-| **A Chromium-family browser:** Chrome, Chromium, Brave, Vivaldi or Edge | `launch` with a `url` or `file`, page elements, `js` hooks | `launch(exe=...)` and windows that are already open still work |
+| **A Chromium-family browser:** Chrome, Chromium, Brave, Vivaldi or Edge | `launch` with a `url` or `file` (visible or headless), page elements, `js` hooks | On Windows, `launch(exe=...)` and windows that are already open still work. On Linux and macOS, only image and video files |
 
 FFmpeg builds that include `libx264` are GPL. The server only runs FFmpeg as a separate program. A build without `libx264` records lossless FFV1, which makes larger files.
 
@@ -94,7 +117,7 @@ claude mcp add visual_inspection -- C:\path\to\.venv\Scripts\visual-inspection-m
 
 Add `--scope user` to make it available in every project, and `--env NAME=value` before the `--` for each setting from [Configuration](#configuration).
 
-**Any other client** that takes a JSON configuration:
+**Any other client** that takes a JSON configuration (on Linux or macOS the command is `/path/to/.venv/bin/python`):
 
 ```json
 {
@@ -303,6 +326,17 @@ A web page can `fetch` POST to `http://127.0.0.1:PORT/feed/FEED` with an `X-Feed
 - **Where feeds go:** an events feed gives keyframes (`{"app_event": "jump", "feed": "<id>"}`), a values feed is a `track_motion` trace, and a frames feed becomes a normal video capture when it closes.
 - **`compare_feeds`** takes values, a tracked screen position, events or a video's changes. It returns bias, lag, rms, the worst moments with their times and an optional plot. It never says which stream is right, and marks a difference smaller than the clock error as such.
 
+### Headless pages
+
+```text
+launch     {"file": "C:/work/demo/index.html", "headless": true, "size": [960, 680]}
+recording  {"action": "click", "id": "r_2", "at": [480, 340], "name": "press"}
+```
+
+A headless page is used like any window: screenshots, the layout map, pins, recording and analysis all work. Screenshots are exact PNG pixels and `full_page` takes the whole document. `size` is the viewport in CSS px and `dpr` the device pixel ratio. Keys and clicks reach the page without the focus. There are no screen coordinates, so pins give page px instead. Recordings use the browser's screencast (JPEG at quality 100, stamped with the browser's own frame times).
+
+`VISUAL_INSPECTION_HEADLESS` chooses the default. `auto` opens URLs headless where there is no desktop (Linux without a display, macOS for now, a container) and as a visible window on Windows. `always` makes every URL launch headless, so nothing ever appears on your screen. `never` keeps visible windows as the default.
+
 ### Clean up
 
 ```text
@@ -311,6 +345,43 @@ manage  {"action": "release", "everything": true}
 ```
 
 The server also closes what it launched when the session ends, and captures expire by themselves.
+
+## Remote use
+
+> **Read this first.** Remote mode makes the server reachable from outside your computer, by anyone who holds its token. It is meant for your own agents in the cloud (a claude.ai custom connector, an Agent SDK app): one owner, one token. It is off unless you start it.
+
+**Start it** (stdio stays the default; this is a second way to run the same tools):
+
+```text
+python -m visual_inspection_mcp --transport http --port 8765
+```
+
+- **It listens on `127.0.0.1` only.** What reaches it from the internet is decided by a tunnel you run, such as Cloudflare Tunnel (`cloudflared`) or Tailscale Funnel (`tailscale funnel 8765`).
+- **A token is required on every request** (`Authorization: Bearer <token>`). It is `VISUAL_INSPECTION_REMOTE_TOKEN`, or a `remote_token` file in the data folder, made and printed on the first start. `python -m visual_inspection_mcp --new-token` replaces it.
+- **Tell the server its public name,** or it refuses the requests: `VISUAL_INSPECTION_REMOTE_HOSTS=vi.example.com` and `VISUAL_INSPECTION_REMOTE_BASE_URL=https://vi.example.com`.
+- **Connect a client:**
+  - claude.ai: a custom connector with the URL `https://vi.example.com/mcp` and the token as its bearer credential.
+  - Agent SDK: `{"type": "http", "url": "https://vi.example.com/mcp", "headers": {"Authorization": "Bearer <token>"}}`.
+
+**What a remote agent can do by default:** open and check headless pages (screenshots, recordings, `js`, keys and clicks on them). It cannot:
+- see or control your desktop windows (`list_windows` shows none);
+- open visible browser windows;
+- start programs, move windows or save files;
+- run shell or HTTP hooks;
+- read files outside the capture folder.
+
+Refusals say "remote profile" and name the switch. Widen it one switch at a time with `VISUAL_INSPECTION_ALLOW`, or show one app's windows with `VISUAL_INSPECTION_REMOTE_WINDOWS=process:myapp.exe`. Remote `status` shows no log text and no paths from your computer.
+
+**Pictures** aren't sent inside replies. Every picture path in a result also has a `url` (`https://vi.example.com/files/<capture_id>/<file>`) that the agent fetches with the same token; clients that read MCP resources can use `capture://<capture_id>/<file>`. Only files the server stored for that capture are served.
+
+**Limits:**
+- Per token, per minute: 300 requests and 64 MB of pictures.
+- At most 8 open sessions, and idle sessions close after 30 minutes.
+- Request bodies up to 1 MB.
+
+Each has a `VISUAL_INSPECTION_REMOTE_*` setting (`help("remote")` lists them). The log records one line per request, never the token.
+
+**Not supported:** OAuth and several users; put an authenticating proxy in front for those. Pages a remote agent opened stay open until it closes them or the server stops.
 
 ## Configuration
 
@@ -321,6 +392,7 @@ All settings are environment variables of the server, set where the client regis
 | `VISUAL_INSPECTION_DATA_DIR` | Moves the data folder |
 | `VISUAL_INSPECTION_CLIPS_DIR`, `VISUAL_INSPECTION_PROFILES_DIR`, `VISUAL_INSPECTION_LOG_DIR` | Move one folder each |
 | `VISUAL_INSPECTION_BROWSER` | The browser `launch` uses: the path of a browser program, or family names in order of preference (`chrome`, `chromium`, `brave`, `vivaldi`, `edge`). Unset: the first one found, in that order |
+| `VISUAL_INSPECTION_HEADLESS` | `auto` (default), `always` or `never`: whether a URL opens as a headless page (see [Headless pages](#headless-pages)) |
 | `VISUAL_INSPECTION_CAPTURE` | `auto` (default), `wgc` or `gdigrab` |
 | `VISUAL_INSPECTION_ENCODER` | `nvenc` encodes with NVENC, `ffv1` forces lossless. Unset: `libx264` when FFmpeg has it |
 | `VISUAL_INSPECTION_PIXELS_PER_TOKEN`, `VISUAL_INSPECTION_MAX_IMAGE_SIDE` | How picture token costs are estimated: width × height / 750, after a side over 1568 px is scaled down. Those are Claude's published figures, so set them for another model. Every token count is an estimate |
@@ -329,9 +401,10 @@ All settings are environment variables of the server, set where the client regis
 | `VISUAL_INSPECTION_PATHS` | Extra folders that file paths may point into, separated by `;` |
 | `VISUAL_INSPECTION_KEEP_LEFTOVERS=1` | Programs that a killed server left running are not closed at the next start |
 | `VISUAL_INSPECTION_FEED_PORT` | A fixed port for feed endpoints. Unset: a random free port |
+| `VISUAL_INSPECTION_REMOTE_TOKEN`, `_REMOTE_PORT`, `_REMOTE_HOSTS`, `_REMOTE_BASE_URL`, `_REMOTE_WINDOWS`, `_REMOTE_TRUST_PROXY` | [Remote use](#remote-use) settings |
 | `VISUAL_INSPECTION_NO_WMI=1` | Starts programs as ordinary child processes, for machines that block process creation through WMI |
 
-**Data folder.** Captures, throwaway browser profiles, launch records and the log are kept in `%LOCALAPPDATA%\visual-inspection-mcp`, in the folders `clips`, `profiles`, `launches` and `logs`. Nothing is written into the package folder. `status` reports the real paths under `folders`.
+**Data folder.** Captures, throwaway browser profiles, launch records and the log are kept in `%LOCALAPPDATA%\visual-inspection-mcp` on Windows, `~/.local/share/visual-inspection-mcp` on Linux (or under `$XDG_DATA_HOME`) and `~/Library/Application Support/visual-inspection-mcp` on macOS, in the folders `clips`, `profiles`, `launches` and `logs`. Nothing is written into the package folder. `status` reports the real paths under `folders`.
 
 **Started by a packaged app.** When an MSIX-packaged MCP client starts the server, Windows redirects that app's `AppData` into the package's own folder, which other programs don't see under the same path. The data folder then defaults to `%USERPROFILE%\.visual-inspection-mcp`, and `status.folders.app_package` says so. `VISUAL_INSPECTION_DATA_DIR` still overrides it.
 
@@ -352,8 +425,9 @@ All settings are environment variables of the server, set where the client regis
 | Receive data from programs on this computer | `feed` endpoints, on `127.0.0.1` with a token per feed | Off | `feeds` in `VISUAL_INSPECTION_ALLOW` |
 | See any window and its title | Every capture tool and `list_windows` | On | Deny the tools in the client |
 | Move, restore or hide a window | `list_windows(action=...)`, viewport sizes | On | Deny the tool in the client |
+| Be reached from another computer | [Remote use](#remote-use), with a token, through your own tunnel | Off | Start it with `--transport http` |
 
-- **The switches** take capability names separated by commas (`shell_hooks`, `http_hooks`, `any_path`, `feeds`, `exe`, `js`, `keys`, `devtools`, `save`) or `all`. `DENY` wins over `ALLOW`. A refused call says which switch applies, and `status` lists the settings in force under `policy`.
+- **The switches** take capability names separated by commas (`shell_hooks`, `http_hooks`, `any_path`, `feeds`, `exe`, `js`, `keys`, `devtools`, `save`, and for remote use `visible_launch`, `desktop_windows`, `desktop_keys`, `window_moves`) or `all`. `DENY` wins over `ALLOW`. A refused call says which switch applies, and `status` lists the settings in force under `policy`.
 - **Allowed folders** are the folder the server was started in, the captures folder, and the folders in `VISUAL_INSPECTION_PATHS`. No client's own folder is allowed by default: a screenshot saved by another tool is wherever that tool's client keeps its files, so add that folder (`VISUAL_INSPECTION_PATHS=C:\path\to\folder`, then restart the server) to inspect it.
 - **Hooks are off by default** because a hook is a command inside a nested argument, where an approval prompt is easy to skim past. `launch(exe=...)` stays on because starting a program is what `launch` is for. It is still command execution, so deny `exe` if the client shouldn't have it.
 - **The DevTools port.** A browser opened by `launch` listens for the DevTools protocol on `127.0.0.1`, on a port the browser picks, until it closes. The port has no password: any process of any user on the computer can drive that browser while it is open. Nothing outside the computer can reach it. `launch(devtools=false)` leaves it off for one launch and `VISUAL_INSPECTION_DENY=devtools` for all of them; page elements, `js` hooks and viewport checks then don't work.
@@ -365,7 +439,7 @@ All settings are environment variables of the server, set where the client regis
 
 - **Automatic detection can fail.** Layout regions found from pixels, `detect`, `trim`, seams, flicker, colour keys, change detection and the wait for a new frame are best-effort. Each such result says where it came from (`source`) and what to check (`verify`). When one looks off, use a manual method: pins, an explicit region, a grid path, or the app's own structure (page elements, UI Automation). Or look at the picture.
 - **It measures pixels and doesn't understand them.** It finds that something changed, when, and in which colour. What the change means is for the agent to judge from the picture.
-- **Windows only.** One window per recording, and at most 120 s a recording (60 s for the replay buffer). Recordings have no audio. Audio feeds are stored and placed on the clock, but not analysed.
+- **App windows on Windows only.** On Linux and macOS the server checks headless web pages and files (see [Where it runs](#where-it-runs-and-what-it-can-see)). One window per recording, and at most 120 s a recording (60 s for the replay buffer). Recordings have no audio. Audio feeds are stored and placed on the clock, but not analysed.
 - **Feeds:** a feed's clock can't yet be synced from a flash on screen (`event_log` with `clock: "app"` still does this for log files). A frames feed reaches the video tools only once it is closed. FFmpeg inputs are stamped on arrival.
 - **Frames arrive only when the window redraws.** Judge a recording by `capture_health.fps_active` and `idle_share`. An event that lasts one frame can be missed when the capture rate is at or below the app's redraw rate.
 - **A covered Chromium window slows itself down** unless `launch` started it. The server warns about this but can't measure it.
@@ -392,9 +466,13 @@ The log can hold window titles, file paths and URLs. Share a redacted copy inste
 
 ## Platform support
 
-Windows 10 (1903 or later) and Windows 11 are supported now. macOS and Linux are potentially coming soon.
+| | App windows | Headless web pages | Image and video files |
+|---|---|---|---|
+| Windows 10 (1903+) / 11 | Yes | Yes | Yes |
+| Linux (including containers) | Not yet | Yes | Yes |
+| macOS | Not yet | Yes (not yet tested on a Mac) | Yes |
 
-On another system the server still starts. `status.features.platform` says the system isn't supported, and the tools that work on files (`import_video`, `analyze_video`, `screenshot` of an image file) run as usual. Everything that depends on the operating system sits behind one class, and [PORTING.md](PORTING.md) lists what a backend for another system has to provide.
+Native app windows on macOS and Linux are potentially coming soon. Everything that depends on the operating system sits behind one class, and [PORTING.md](PORTING.md) lists what a backend for another system has to provide. `status.features.platform` says what works on the current machine.
 
 ## Licence
 

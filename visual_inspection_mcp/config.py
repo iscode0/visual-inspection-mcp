@@ -11,6 +11,8 @@ Every variable starts with VISUAL_INSPECTION_. Nothing here is specific to one M
                                         never made larger, and a larger one is costed at this size
     VISUAL_INSPECTION_BROWSER           path of the Chromium-family browser to use for launch
     VISUAL_INSPECTION_CAPTURE           "auto" (default) | "wgc" | "gdigrab": the capture backend
+    VISUAL_INSPECTION_HEADLESS          "auto" (default) | "always" | "never": whether a URL or file opens as a
+                                        headless page (auto: only where there is no desktop); see launch.py
     VISUAL_INSPECTION_KEEP_LEFTOVERS    1 = do not close programs a killed server left running
 
 Others are documented where they are used: _LOG (log.py), _ALLOW / _DENY / _PATHS (policy.py), _ENCODER

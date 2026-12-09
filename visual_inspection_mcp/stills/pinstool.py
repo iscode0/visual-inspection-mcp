@@ -71,6 +71,12 @@ def _box_spaces(box, ld: source.Loaded, win_now: dict | None) -> dict:
         same_size = bool(win_now) and list(win_now["frame_size"]) == [fw, fh]
         m = screen.screen_map(win_now if same_size else ld.win, (0, 0))
         out["screen"] = screen.screen_box(m, [fx, fy, w, h])
+        if m and m.get("headless"):         # no screen: the page's own px, which a click step takes
+            d = m["dpr"]
+            out["page_css"] = [pinning.tidy(fx / d), pinning.tidy(fy / d), pinning.tidy(w / d), pinning.tidy(h / d)]
+            out["click_page_px"] = [pinning.tidy(fx + w / 2), pinning.tidy(fy + h / 2)]
+            out["screen_note"] = m["note"]
+            return out
         if same_size:                       # a point to click is given only where the window is known to be
             out["click"] = screen.screen_point(m, fx + w / 2, fy + h / 2)["screen"]
             if list(win_now["screen_rect"]) != list(ld.win["screen_rect"]):
@@ -328,6 +334,10 @@ def pins_tool(ctx: core.Context, action: str = "get", target: dict | None = None
         out["spaces"] = ("frame_px: px of the captured window image; window_uv: fractions of it; client_px: px of the "
                          "client area; screen: " + screen.SCREEN_NOTE + "; image_px: native px of the capture given; region_uv: "
                          "fractions of the scope")
+        if win.get("headless"):
+            out["spaces"] = ("frame_px: px of the captured page (CSS px x its device pixel ratio); window_uv: fractions "
+                             "of it; page_css: CSS px of the viewport; screen: null, " + screen.HEADLESS_NOTE
+                             + "; image_px: native px of the capture given; region_uv: fractions of the scope")
         if now is None:
             out["warning"] = "the window is closed or minimized: positions are those of the capture"
         elif ld is not None and list(now["screen_rect"]) != list(ld.win["screen_rect"]):

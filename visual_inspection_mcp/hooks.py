@@ -1,15 +1,18 @@
 """Hooks: the actions a batch sequence runs before a shot.
 
 A hook changes the app so that the next shot shows a new state: a shell command, an HTTP request,
-JavaScript in a launched browser page, or a resize of the real window. Shell and HTTP hooks are off
-unless the server's owner allows them (policy.py). Step fields are put into a hook's template as they
-are, not quoted.
+JavaScript in a launched browser page, a resize of the real window, a key press, or a click in a headless
+page. Shell and HTTP hooks are off unless the server's owner allows them (policy.py). Step fields are put
+into a hook's template as they are, not quoted.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
+import signal
 import subprocess
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -18,6 +21,7 @@ from . import camera, policy, stills, validate
 from .clips import ClipError
 from .errors import UsageError
 from .ffmpeg import NO_WINDOW
+from .platform import plat
 
 _PLACE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\}")
 
@@ -73,7 +77,8 @@ class ShellHook(Hook):
         cmd = fill(self.command, pose)
         try:
             p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=self.cwd,
-                                 stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+                                 stdin=subprocess.DEVNULL, creationflags=NO_WINDOW,
+                                 start_new_session=sys.platform != "win32")    # its own group, to end it whole
         except OSError as e:
             raise ClipError(f"the step's command could not be started: {e}") from e
         try:
@@ -95,8 +100,11 @@ class ShellHook(Hook):
 def kill_tree(p: subprocess.Popen) -> None:
     """End a process and every process it started (a shell's children outlive the shell otherwise)."""
     try:
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, stdin=subprocess.DEVNULL,
-                       creationflags=NO_WINDOW, timeout=10)
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, stdin=subprocess.DEVNULL,
+                           creationflags=NO_WINDOW, timeout=10)
+        else:                                  # started in a session of its own: its group is the whole tree
+            os.killpg(p.pid, signal.SIGKILL)
     except (OSError, subprocess.SubprocessError):
         pass
     try:
@@ -229,7 +237,84 @@ class ViewportHook(Hook):
             stills.viewport.restore_viewport(self.hwnd, self.first)
 
 
+class KeyHook(Hook):
+    """The action is a key press: {"type": "key", "key": "space"} (or {"key": "space"}). "key" may be a
+    {field} of the step. Posted to a desktop window without moving the focus, or dispatched to a headless
+    page, which then counts as drawn after two of its animation frames."""
+    kind = "key"
+
+    def __init__(self, ctx, hwnd: int, spec: dict):
+        policy.require("keys")
+        policy.require_desktop("desktop_keys", hwnd)
+        self.hwnd, self.key = hwnd, spec.get("key")
+        if not isinstance(self.key, str) or not self.key:
+            raise UsageError.about("hooks", 'a key hook needs "key": a key name ("space", "enter", "left", ...) or one '
+                                   'character, or "{field}" of the step')
+        if not _PLACE.search(self.key):
+            plat.key_code(self.key, window=hwnd)          # an unknown key is refused before anything runs
+        self.confirmed = plat.is_headless(hwnd)
+
+    def set(self, pose: dict) -> dict:
+        policy.require("keys")
+        policy.require_desktop("desktop_keys", self.hwnd)
+        key = fill(self.key, pose)
+        plat.post_key(self.hwnd, key)
+        if self.confirmed:
+            plat.headless.presented(self.hwnd, 2)
+        return {"key": key}
+
+
+class ClickHook(Hook):
+    """The action is a click in a headless page: {"type": "click", "at": [x, y]} (or {"click": [x, y]}) in
+    page px, the px of the page's captures; "button": "left" | "middle" | "right", "count": 2 for a double
+    click. "at" may be "{field}" of the step. A desktop window is not clicked: use a clicking tool with the
+    screen coordinates pins gives."""
+    kind = "click"
+
+    def __init__(self, ctx, hwnd: int, spec: dict):
+        policy.require("keys")
+        if not plat.is_headless(hwnd):
+            raise UsageError.about("hooks", "a click hook is for a headless page only; for a desktop window, click with "
+                                   "your own tool at the screen coordinates that pins gives")
+        self.hwnd, self.at = hwnd, spec.get("at")
+        self.button = str(spec.get("button") or "left")
+        self.count = validate.integer(spec.get("count"), "count", 1, 3, default=1)
+        if not isinstance(self.at, str):
+            self._point(self.at)
+        self.confirmed = True
+
+    @staticmethod
+    def _point(at) -> tuple[float, float]:
+        if not isinstance(at, (list, tuple)) or len(at) != 2:
+            raise UsageError.about("hooks", f'a click is at [x, y] in page px, not {at!r}')
+        return validate.number(at[0], "click x"), validate.number(at[1], "click y")
+
+    def set(self, pose: dict) -> dict:
+        policy.require("keys")
+        at = self.at
+        if isinstance(at, str):
+            try:
+                at = json.loads(fill(at, pose, as_json=True))
+            except ValueError:
+                raise UsageError.about("hooks", f"the click position {at!r} did not become [x, y]") from None
+        x, y = self._point(at)
+        done = plat.headless.click(self.hwnd, x, y, self.button, self.count)
+        plat.headless.presented(self.hwnd, 2)
+        return {"click": done}
+
+
 ADAPTERS = {"browser": BrowserAdapter}
+KINDS = ("shell", "http", "js", "viewport", "key", "click")
+
+
+def normal(action):
+    """An action written the short way, {"key": "space"} or {"click": [x, y]}, as {"type": ...}."""
+    if isinstance(action, dict) and not action.get("type"):
+        if "click" in action:
+            return {**{k: v for k, v in action.items() if k != "click"}, "type": "click", "at": action["click"]}
+        if "key" in action:
+            return {**action, "type": "key"}
+    return action
 
 
 def make_hook(ctx, hwnd: int, hook: dict | None, adapter) -> Hook:
@@ -245,6 +330,7 @@ def make_hook(ctx, hwnd: int, hook: dict | None, adapter) -> Hook:
         return Hook()
     if not isinstance(hook, dict):
         raise UsageError.about("hooks", _ACTION)
+    hook = normal(hook)
     kind = str(hook.get("type", "")).lower()
     if kind == "shell":
         return ShellHook(hook)
@@ -254,12 +340,16 @@ def make_hook(ctx, hwnd: int, hook: dict | None, adapter) -> Hook:
         return JsHook(ctx, hwnd, hook)
     if kind == "viewport":
         return ViewportHook(ctx, hwnd, hook)
+    if kind == "key":
+        return KeyHook(ctx, hwnd, hook)
+    if kind == "click":
+        return ClickHook(ctx, hwnd, hook)
     raise UsageError.about("hooks", _ACTION)
 
 
 _ACTION = ('an action is {"type": "shell", "command"} | {"type": "http", "url"} | {"type": "js", "expression"} | '
-           '{"type": "viewport", "size"}')
-_NEEDS = {"shell": "shell_hooks", "http": "http_hooks", "js": "js"}
+           '{"type": "viewport", "size"} | {"type": "key", "key"} | {"type": "click", "at": [x, y]} (a headless page)')
+_NEEDS = {"shell": "shell_hooks", "http": "http_hooks", "js": "js", "key": "keys", "click": "keys"}
 
 
 def check_actions(spec: dict) -> None:
@@ -275,8 +365,9 @@ def check_actions(spec: dict) -> None:
             continue
         if not isinstance(a, dict):
             raise UsageError.about("hooks", _ACTION)
+        a = normal(a)
         kind = str(a.get("type", "")).lower()
-        if kind not in ("shell", "http", "js", "viewport"):
+        if kind not in KINDS:
             raise UsageError.about("hooks", _ACTION)
         if kind in _NEEDS:
             policy.require(_NEEDS[kind])

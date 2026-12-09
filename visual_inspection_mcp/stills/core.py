@@ -12,7 +12,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .. import cdp, imaging, pins as pinning, render, validate
+from .. import cdp, imaging, pins as pinning, policy, render, validate
 from ..clips import Clip, ClipError, DEFAULT_TTL_S
 from ..errors import UsageError
 from ..platform import plat
@@ -89,6 +89,11 @@ class Context:
         return next((e for e in self.launches.values() if e.hwnd == hwnd), None)
 
     def page(self, hwnd: int, port: int | None = None, match: str | None = None) -> cdp.Page:
+        if port:        # a browser this server did not open: in the remote profile, a desktop app like any other
+            policy.require("desktop_windows")
+        if not port and hwnd and plat.is_headless(hwnd):        # a headless page knows its own target
+            rec = plat.headless.live(hwnd)
+            return cdp.Page(rec.port, match, target_id=rec.target_id)
         if not port:
             e = self.launch_of(hwnd)
             if e is None:

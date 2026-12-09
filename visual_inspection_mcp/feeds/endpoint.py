@@ -132,6 +132,10 @@ class Listener:
             if self.stopped:
                 c.close()
                 break
+            try:   # replies (pongs) are tiny; without this, Nagle plus delayed ACK holds them for ms on Linux,
+                c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)   # which skews round-trip sync points
+            except OSError:
+                pass
             with _lock:
                 full = len(self.conns) >= MAX_CONNECTIONS
             if full or addr[0] != HOST:

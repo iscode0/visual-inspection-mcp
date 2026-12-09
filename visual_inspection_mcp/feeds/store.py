@@ -578,8 +578,8 @@ class Feed:
         try:
             if kill:
                 enc.kill()
-            else:
-                enc.stdin.close()
+            # communicate() closes stdin itself; closing it first makes POSIX communicate() raise ValueError
+            # on the closed pipe before waiting, so the file was never finished there.
             err = enc.communicate(timeout=30)[1]
             if enc.returncode != 0 and not kill:
                 from ..ffmpeg import last_line

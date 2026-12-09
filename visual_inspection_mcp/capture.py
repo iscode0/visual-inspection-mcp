@@ -100,11 +100,14 @@ class Recorder:
         self.refresh = plat.display_refresh_hz(hwnd)     # the monitor the window is on
         # The ceiling is the fastest monitor, not the window's own: the compositor runs at the fastest
         # display's rate and delivers frames at that rate for windows on slower monitors too.
-        self.max_hz = max(self.refresh, plat.compositor_hz())
+        # A headless page has no display: its ceiling is the rate the browser runs its animation frames at.
+        self.max_hz = self.refresh if plat.is_headless(hwnd) else max(self.refresh, plat.compositor_hz())
         self.fps_clamped = None
         fps = float(fps or min(60, self.max_hz))
         if fps > self.max_hz:
-            self.fps_clamped = f"fps {fps:g} clamped to the fastest display refresh rate, {self.max_hz} Hz"
+            self.fps_clamped = (f"fps {fps:g} clamped to the rate a headless page draws at, {self.max_hz} Hz"
+                                if plat.is_headless(hwnd) else
+                                f"fps {fps:g} clamped to the fastest display refresh rate, {self.max_hz} Hz")
             fps = float(self.max_hz)
         self.fps = max(1.0, fps)
         self.max_width = max_width
@@ -367,10 +370,8 @@ class Recorder:
         self._end_writer()
         self._drain()
         if self._enc is not None:
-            try:
-                self._enc.stdin.close()
-            except OSError:
-                pass
+            # communicate() flushes and closes stdin itself. Closing it first works on Windows, but on POSIX
+            # communicate() then flushes the closed pipe, raises ValueError and never waits for FFmpeg.
             try:
                 err = self._enc.communicate(timeout=30)[1]
             except subprocess.TimeoutExpired:
@@ -434,8 +435,7 @@ class Recorder:
             try:
                 for _, jpg in items:
                     enc.stdin.write(cv2.imdecode(jpg, cv2.IMREAD_COLOR).data)
-                enc.stdin.close()
-                err = enc.communicate(timeout=120)[1]
+                err = enc.communicate(timeout=120)[1]      # closes stdin itself (see _finish)
             except (OSError, subprocess.TimeoutExpired) as e:      # the encoder died or hangs (disk full)
                 enc.kill()
                 err = enc.communicate()[1] or repr(e).encode()
@@ -460,7 +460,10 @@ class Recorder:
         drift = float(((t_wall - t_wall[0]) - t_video)[-1] * 1000) if len(ts) > 1 else 0.0
         act = activity(t_video)
         covered = float((st[:, 2] >= OCCLUDED_ENOUGH).mean()) if len(st) else 0.0
+        if self._session is not None:           # what the backend measured while it ran (a headless page's clock fit)
+            self.backend = {**self.backend, **dict(self._session.info)}
         backend = self.backend or {"backend": "unknown", "change_driven": True, "frame_time_source": "unknown", "lost": []}
+        headless = bool(backend.get("headless"))
         health = {
             "backend": backend["backend"], "encoder": encoder_args()[1],
             "fps_requested": self.fps,
@@ -504,7 +507,19 @@ class Recorder:
             },
         }
         notes = []
-        if backend["lost"]:
+        if headless:
+            health["headless"] = True
+            health["clock"]["note"] = ("Frame times are the browser's own timestamps of each screencast frame, mapped "
+                                       "onto the capture clock by an offset fitted on the first frames (clock.fit). "
+                                       "There is no display: nothing covers, throttles or minimizes a headless page.")
+            if backend.get("clock_fit"):
+                health["clock"]["fit"] = backend["clock_fit"]
+                if backend["clock_fit"].get("arrival_spread_ms") is not None:
+                    health["clock"]["offset_uncertainty_ms"] = backend["clock_fit"]["arrival_spread_ms"]
+            if backend.get("screencast"):
+                health["screencast"] = backend["screencast"]
+            health["backend_limits"] = list(backend.get("lost") or [])
+        elif backend["lost"]:
             health["backend_limits"] = backend["lost"]
             notes.append(f"captured with the fallback backend {backend.get('name', backend['backend'])}; see "
                          "backend_limits for what it cannot do (status.features.capture says how to get the full one)")
@@ -522,7 +537,7 @@ class Recorder:
                          "(lower fps or max_width)")
         if self.fps_clamped:
             notes.append(self.fps_clamped)
-        if self.refresh != self.max_hz:
+        if self.refresh != self.max_hz and not headless:
             notes.append(f"the window is on a {self.refresh} Hz monitor but another monitor runs at {self.max_hz} Hz: "
                          f"apps may redraw, and frames are delivered, at up to {self.max_hz} per second")
         if health["offscreen_share"] > 0.5:
@@ -566,9 +581,12 @@ class Recorder:
         return out
 
 
-def backend_note() -> dict:
+def backend_note(hwnd: int | None = None) -> dict:
     """{"capture_backend": {...}} when live frames come from a fallback backend, saying what it cannot
-    do; {} with the full backend. Goes into the result of anything that captures a live window."""
+    do; {} with the full backend, and for a headless page (its stills are exact). Goes into the result of
+    anything that captures a live window."""
+    if hwnd is not None and plat.is_headless(hwnd):
+        return {}
     b = plat.capture_backend()
     if not b.get("lost"):
         return {}
@@ -583,8 +601,11 @@ def to_bgr(buf: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(buf)
 
 
-def grab_frame(hwnd: int, timeout_s: float = 2.0) -> np.ndarray:
-    """One live frame of a window (BGR)."""
+def grab_frame(hwnd: int, timeout_s: float = 2.0, full_page: bool = False) -> np.ndarray:
+    """One live frame of a window (BGR). A headless page is captured with Page.captureScreenshot (exact
+    pixels); full_page: its whole document, not only the viewport."""
+    if plat.is_headless(hwnd):
+        return plat.headless.screenshot(hwnd, full_page)
     with FrameTap(hwnd, timeout_s) as tap:
         return tap.latest()[2]
 
@@ -625,7 +646,7 @@ class FrameTap:
         self.closed = True
 
     def start(self) -> "FrameTap":
-        self._session = plat.open_capture(self.hwnd, self._on_frame, self._on_closed)
+        self._session = plat.open_capture(self.hwnd, self._on_frame, self._on_closed, exact=True)
         self.backend = dict(self._session.info)
         t_end = time.monotonic() + self.timeout_s
         while self._latest is None and time.monotonic() < t_end:
@@ -718,8 +739,12 @@ def wait_presented(tap, t_cmd: int, before: np.ndarray | None, confirmed: bool =
         sleep(0.002)
 
 
-def grab_settled(hwnd: int, settle_ms: float = 120, timeout_ms: float = 1500) -> np.ndarray:
-    """One frame of a window, taken once it has stopped changing (after a resize or a scroll)."""
+def grab_settled(hwnd: int, settle_ms: float = 120, timeout_ms: float = 1500, full_page: bool = False) -> np.ndarray:
+    """One frame of a window, taken once it has stopped changing (after a resize or a scroll). A headless
+    page has drawn what it was told once two animation frames have run."""
+    if plat.is_headless(hwnd):
+        plat.headless.presented(hwnd, 2)
+        return plat.headless.screenshot(hwnd, full_page)
     with FrameTap(hwnd) as tap:
         _, ts, first = tap.latest()
         img, _ = wait_presented(tap, ts, first, confirmed=True, settle_ms=settle_ms, timeout_ms=timeout_ms)

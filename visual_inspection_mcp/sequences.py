@@ -470,7 +470,7 @@ def _open(ctx, sequence_id: str, ended_ok: bool = False):
 def _lite(win: dict) -> dict:
     """What is kept of a window for each shot: enough to turn the shot's px into screen px later."""
     return {k: win[k] for k in ("screen_rect", "frame_size", "client_px", "viewport_px", "client_screen_rect", "monitor",
-                                "title", "hdr", "hdr_note") if k in win}
+                                "title", "hdr", "hdr_note", "headless", "dpr") if k in win}
 
 
 def sequence_start(ctx, target: dict, defaults: dict | None = None, first_shot: dict | None = None) -> dict:
@@ -514,7 +514,7 @@ def sequence_start(ctx, target: dict, defaults: dict | None = None, first_shot: 
                               first_shot.get("capture"), first_shot.get("scale"), first_shot.get("max_side"))
         first.pop("sequence_id", None)
     return {"sequence_id": clip.id, "window": {k: wininfo[k] for k in ("title", "process", "frame_size")},
-            **stills.source.hdr_warning(wininfo), **capture.backend_note(), "region": region,
+            **stills.source.hdr_warning(wininfo), **capture.backend_note(hwnd), "region": region,
             "screen": stills.screen.screen_map(wininfo, (x, y)),
             **({"first_shot": first} if first else {}),
             "baseline": {"what": "the window before the first shot (stored native); the first shot waits for a change "
@@ -527,9 +527,13 @@ def sequence_start(ctx, target: dict, defaults: dict | None = None, first_shot: 
 
 
 def sequence_shot(ctx, sequence_id: str, label: str = "", wait=None, capture_: dict | None = None, scale=None,
-                  max_side=None) -> dict:
+                  max_side=None, hook: dict | None = None) -> dict:
     """Take the next shot: wait until the window shows something new since the previous shot (or the
-    baseline) and holds still, then store it at native resolution in the sequence's capture."""
+    baseline) and holds still, then store it at native resolution in the sequence's capture. ``hook``: an
+    action the tool runs first (a key, a click in a headless page, js, ...), as in a batch step; without one
+    the caller has changed the app with its own tools."""
+    if hook:
+        hooks.check_actions({"hook": hook})       # refused before anything is captured or run
     with _lock_of(sequence_id):
         clip, seq = _open(ctx, sequence_id)
         hwnd = int(clip.source["handle"])
@@ -558,8 +562,13 @@ def sequence_shot(ctx, sequence_id: str, label: str = "", wait=None, capture_: d
         if not clip.keep and clip.expires < time.time() + longest + 30:
             clip.expires = time.time() + longest + 30
             clip.save()
-        with capture.FrameTap(hwnd) as tap:
-            shot, crop, frame, region, win = _take(ctx, hwnd, tap, step, None, prev, d)
+        made = hooks.make_hook(ctx, hwnd, hook, None) if hook else None
+        try:
+            with capture.FrameTap(hwnd) as tap:
+                shot, crop, frame, region, win = _take(ctx, hwnd, tap, step, made, prev, d)
+        finally:
+            if made is not None:
+                made.close()
         clip, seq = _open(ctx, sequence_id)       # renews the time to live after the wait
         images = clip.source.setdefault("images", {})
         places = clip.source.setdefault("places", {})

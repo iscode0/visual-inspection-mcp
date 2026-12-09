@@ -1,12 +1,14 @@
 """Starting and stopping the server: what is cleaned up at start, what is closed at the end."""
 from __future__ import annotations
 
+import argparse
 import atexit
 import os
 import shutil
+import sys
 import time
 
-from . import launch as launcher, log as logs, reap, server
+from . import launch as launcher, log as logs, reap, remote, server
 from .clips import DEFAULT_TTL_S, HOME
 from .platform import plat
 
@@ -66,15 +68,16 @@ def sweep_live_previews() -> None:
 
 
 def clean_up_after_a_killed_server() -> None:
-    """Browser profiles and programs that a server which was killed could not close itself."""
-    if not plat.supported:
-        return
+    """Browser profiles and programs that a server which was killed could not close itself. Without a native
+    backend only the profiles are swept (headless browsers have one each); there are no other programs."""
     try:
         stale = launcher.sweep_stale_profiles()
         if stale:
             logs.log.info("removed %d stale browser profile(s) left by a server that was killed", len(stale))
     except Exception as e:
         logs.log.warning("the stale browser profiles could not be swept: %r", e)
+    if not plat.supported:
+        return
     try:
         left = launcher.sweep_leftovers()
         server.launcher_leftovers[:] = left
@@ -85,14 +88,41 @@ def clean_up_after_a_killed_server() -> None:
         logs.log.warning("the programs left by a killed server could not be swept: %r", e)
 
 
-def main() -> None:
+def parse_args(argv=None):
+    """--transport stdio (default) | http, --port N (http; 0 = random), --new-token (rotate the remote token)."""
+    p = argparse.ArgumentParser(prog="python -m visual_inspection_mcp",
+                                description="visual-inspection MCP server (stdio by default; --transport http for remote "
+                                            "mode, see help(\"remote\"))")
+    p.add_argument("--transport", choices=("stdio", "http"), default=None,
+                   help=f"stdio (default) or http (remote mode); also {remote.TRANSPORT_ENV}")
+    p.add_argument("--port", type=int, default=None, help=f"http: the port on 127.0.0.1 (default random; also "
+                                                         f"{remote.ENV['PORT']})")
+    p.add_argument("--new-token", action="store_true", help="write a new remote bearer token to the data folder and exit")
+    args, unknown = p.parse_known_args(argv)
+    args.unknown = unknown
+    transport = (args.transport or os.environ.get(remote.TRANSPORT_ENV) or "stdio").strip().lower()
+    if transport in ("streamable-http", "streamable_http"):
+        transport = "http"
+    if transport not in ("stdio", "http"):
+        p.error(f"{remote.TRANSPORT_ENV}={transport!r}: the transport is stdio or http")
+    args.transport = transport
+    return args
+
+
+def main(argv=None) -> None:
+    args = parse_args(argv)
+    if args.new_token:
+        remote.rotate_token()
+        return
     logs.setup("server")
+    if args.unknown:
+        logs.log.warning("ignored unknown command-line arguments: %s", args.unknown)
     tools = server.mcp._tool_manager.list_tools()
     logs.log.info("server start: %d tools, platform %s, clip folder %s, log level %s", len(tools), plat.name, HOME,
                   logs.state()["level"])
     if not plat.supported:
-        logs.log.warning("this platform has no backend: window capture, launching and input are unavailable; "
-                         "status.features says so, and tools that need them answer with an error")
+        logs.log.warning("this platform has no native window backend: headless browser pages and files work; native "
+                         "windows, their capture and input are unavailable (status.features says so)")
     if not server.WRAPPED:
         logs.log.warning("tool calls are not logged: the per-call wrapper could not be installed at import")
     sweep_live_previews()
@@ -103,7 +133,15 @@ def main() -> None:
     clean_up_after_a_killed_server()
     atexit.register(shutdown)
     try:
-        server.mcp.run("stdio")
+        if args.transport == "http":
+            try:
+                remote.serve(server.mcp, store, args.port)
+            except (ValueError, OSError) as e:      # a setting or the port: say so plainly, and stop
+                logs.log.error("remote mode could not start: %s", e)
+                print(f"visual-inspection-mcp: remote mode could not start: {e}", file=sys.stderr)
+                raise SystemExit(2) from None
+        else:
+            server.mcp.run("stdio")
     finally:
         shutdown()
 

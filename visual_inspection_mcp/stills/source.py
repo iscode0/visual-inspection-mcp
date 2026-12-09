@@ -48,7 +48,12 @@ def grab_window(ctx: core.Context, target: dict, ref: dict) -> dict:
         if ref.get("element") is not None:
             el_box, el_info = aim.element_box(ctx, hwnd, ref["element"], screen.window_info(hwnd, (fh, fw)))
         settle = vp is not None or (isinstance(ref.get("element"), dict) and ref["element"].get("scroll"))
-        frame = capture.grab_settled(hwnd) if settle else capture.grab_frame(hwnd)
+        full_page = bool(ref.get("full_page"))
+        if full_page and not plat.is_headless(hwnd):
+            raise UsageError.about("screenshot", "full_page is for a headless page (launch with headless=true); a "
+                                   "window shows only what fits in it")
+        frame = (capture.grab_settled(hwnd, full_page=full_page) if settle else
+                 capture.grab_frame(hwnd, full_page=full_page))
         win = screen.window_info(hwnd, frame.shape)
         anchors, scope = ctx.aim(win)
         box, info = aim.pick_region(frame, ref, win, anchors, el_box, ctx.last_frame.get(hwnd), scope)
@@ -91,14 +96,17 @@ def capture_still(ctx: core.Context, ref: dict) -> tuple[Clip, dict]:
                                        "full": None if whole else "full.png", "images": {}},
                            keep, ttl, None if whole else {"full.png": frame})
         facts = {"region": {**g["region"], "frame_size": win["frame_size"]}, "window": win,
-                 "screen": screen.screen_map(win, (x, y)), **capture.backend_note()}
+                 "screen": screen.screen_map(win, (x, y)), **capture.backend_note(g["hwnd"])}
         if g["viewport"]:
             kept = bool(ref.get("keep_viewport"))
             # a viewport that is kept has not been put back: the caller needs the rectangle to do that
-            facts["viewport"] = {k: v for k, v in g["viewport"].items() if kept or k != "restore_rect"}
+            facts["viewport"] = {k: v for k, v in g["viewport"].items()
+                                 if kept or k not in ("restore_rect", "restore_viewport")}
             facts["viewport"]["restored"] = not kept
             if kept:
-                facts["viewport"]["note"] = ("the window keeps this size; restore_rect [x, y, w, h] is where it was "
+                facts["viewport"]["note"] = ("the page keeps this viewport; restore_viewport is what it had" if
+                                             g["viewport"].get("headless") else
+                                             "the window keeps this size; restore_rect [x, y, w, h] is where it was "
                                              "(physical px)")
         return clip, facts
     if ref.get("path"):

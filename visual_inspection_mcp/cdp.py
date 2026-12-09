@@ -12,6 +12,7 @@ import json
 import os
 import socket
 import struct
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -174,16 +175,143 @@ def pick_page(pages: list[dict], window_title: str | None) -> dict:
     return best if score(best) else pages[0]
 
 
+class Connection:
+    """A DevTools connection to one target that stays open and takes events as well as answers.
+
+    A reader thread reads every message: an answer wakes the call that waits for it, an event goes to the
+    handlers registered with ``on`` (called on the reader thread, so they must be quick or hand the work
+    on). Used by the headless page provider, which keeps one per page for the page's whole life: the
+    device metrics it sets last only as long as the connection that set them.
+    """
+
+    def __init__(self, port: int, ws_path: str, timeout: float = 15.0):
+        policy.require("devtools")
+        self.port = _port(port)
+        self.ws = _WebSocket(ws_path, timeout, self.port)
+        self.ws.sock.settimeout(None)               # the reader blocks; calls time out on their own events
+        self._send_lock = threading.Lock()
+        self._lock = threading.Lock()
+        self._n = 0
+        self._waiting: dict[int, list] = {}         # id -> [Event, message]
+        self._handlers: dict[str, list] = {}
+        self.closed = False
+        self.close_reason = ""
+        self._reader = threading.Thread(target=self._read_loop, daemon=True, name="cdp-reader")
+        self._reader.start()
+
+    def on(self, event: str, handler) -> None:
+        with self._lock:
+            self._handlers.setdefault(event, []).append(handler)
+
+    def off(self, event: str, handler) -> None:
+        with self._lock:
+            hs = self._handlers.get(event) or []
+            if handler in hs:
+                hs.remove(handler)
+
+    def send(self, method: str, params: dict | None = None) -> int:
+        """Send without waiting for the answer (an acknowledgement nobody reads). Returns the message id."""
+        if self.closed:
+            raise CdpError(f"{method}: the DevTools connection is closed ({self.close_reason or 'closed'})")
+        with self._lock:
+            self._n += 1
+            n = self._n
+        with self._send_lock:
+            try:
+                self.ws.send(json.dumps({"id": n, "method": method, "params": params or {}}))
+            except OSError as e:
+                raise CdpError(f"{method}: the DevTools connection failed: {e}") from e
+        return n
+
+    def call(self, method: str, params: dict | None = None, timeout: float = 15.0) -> dict:
+        if self.closed:
+            raise CdpError(f"{method}: the DevTools connection is closed ({self.close_reason or 'closed'})")
+        ev = threading.Event()
+        with self._lock:
+            self._n += 1
+            n = self._n
+            slot = self._waiting[n] = [ev, None]
+        try:
+            with self._send_lock:
+                self.ws.send(json.dumps({"id": n, "method": method, "params": params or {}}))
+        except OSError as e:
+            with self._lock:
+                self._waiting.pop(n, None)
+            raise CdpError(f"{method}: the DevTools connection failed: {e}") from e
+        if not ev.wait(timeout):
+            with self._lock:
+                self._waiting.pop(n, None)
+            raise CdpError(f"{method} did not answer in {timeout:g} s")
+        m = slot[1]
+        if m is None:
+            raise CdpError(f"{method}: the DevTools connection closed ({self.close_reason or 'closed'})")
+        if "error" in m:
+            raise CdpError(f"{method}: {m['error'].get('message')}")
+        return m.get("result", {})
+
+    def evaluate(self, expression: str, timeout: float = 15.0):
+        r = self.call("Runtime.evaluate", {"expression": expression, "awaitPromise": True, "returnByValue": True},
+                      timeout)
+        if r.get("exceptionDetails"):
+            d = r["exceptionDetails"]
+            text = (d.get("exception") or {}).get("description") or d.get("text") or "exception"
+            raise CdpError("JavaScript failed in the page: " + text.splitlines()[0][:300])
+        return (r.get("result") or {}).get("value")
+
+    def _read_loop(self) -> None:
+        try:
+            while True:
+                m = json.loads(self.ws.recv())
+                if "id" in m:
+                    with self._lock:
+                        slot = self._waiting.pop(m["id"], None)
+                    if slot is not None:
+                        slot[1] = m
+                        slot[0].set()
+                    continue
+                with self._lock:
+                    hs = list(self._handlers.get(m.get("method"), ()))
+                for h in hs:
+                    try:
+                        h(m.get("params") or {})
+                    except Exception:       # one bad handler must not end the connection
+                        pass
+        except (CdpError, OSError, ValueError) as e:
+            self.close_reason = self.close_reason or str(e)
+        finally:
+            self.closed = True
+            with self._lock:
+                waiting, self._waiting = list(self._waiting.values()), {}
+                hs = list(self._handlers.get("__closed__", ()))
+            for ev, _m in waiting:
+                ev.set()
+            for h in hs:
+                try:
+                    h({})
+                except Exception:
+                    pass
+
+    def close(self) -> None:
+        if not self.closed:
+            self.close_reason = "closed by this server"
+        self.closed = True
+        self.ws.close()
+
+
 class Page:
     """One page of a Chrome with a DevTools port. Use as a context manager, or call close()."""
 
-    def __init__(self, port: int, match: str | None = None, timeout: float = 15.0, window_title: str | None = None):
+    def __init__(self, port: int, match: str | None = None, timeout: float = 15.0, window_title: str | None = None,
+                 target_id: str | None = None):
         """match: substring of the page's URL or title. window_title: the title of the browser window the
         caller is looking at; with several pages open (a second tab, a pop-up) the page whose title that
-        window shows is chosen, and ``candidates`` says how many pages there were to choose from."""
+        window shows is chosen, and ``candidates`` says how many pages there were to choose from.
+        target_id: exactly this page (a headless page knows its own)."""
         policy.require("devtools")
         port = _port(port)
         pages = [t for t in targets(port) if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+        if target_id:
+            pages = [t for t in pages if t.get("id") == target_id]
         if match:
             pages = [t for t in pages if match.lower() in (t.get("url", "") + " " + t.get("title", "")).lower()]
         if not pages:

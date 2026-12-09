@@ -1,14 +1,25 @@
 # Porting to macOS or Linux
 
-Everything that depends on the operating system sits behind one class, `Platform`, in `visual_inspection_mcp/platform/base.py`. Windows has the only backend today (`platform/windows/`). On any other system the server still starts: `status.features.platform` says the system isn't supported yet, tools that need a window answer with that error, and the tools that work on files (`import_video`, `analyze_video`, `screenshot` of an image file) run as usual.
+Everything that depends on the operating system sits behind one class, `Platform`, in `visual_inspection_mcp/platform/base.py`. Windows has the only native backend today (`platform/windows/`).
 
-To add a system:
+## Two providers behind one `plat`
 
-1. Create `platform/<system>/` with a class that subclasses `Platform` and overrides its methods.
-2. Return it from `load()` in `platform/__init__.py` for your `sys.platform`.
-3. Report your optional pieces from `features()`, the way `platform/windows/__init__.py` does.
+`platform.plat` serves two kinds of window, and `platform/routing.py` sends each call to one of them by the window's id:
 
-Nothing outside `platform/` imports an OS API, so no other module should need to change. A method you leave out keeps raising `UnsupportedPlatform`, and only the tools that call it are affected. You can port in the order below and ship after step 2.
+- **The OS backend** (`platform/windows/`, or `platform/posix/` elsewhere): real windows on the desktop.
+- **The headless page provider** (`platform/headless/`): pages of a Chromium-family browser started with `--headless=new` by `launch(..., headless=true)`, reached through the DevTools protocol (`cdp.py`). Its ids start at 2^40, a range no system handle reaches.
+
+`routed(Backend)` subclasses the OS backend: a method whose first argument is a window goes to the page provider when the id is a headless one, and to the backend otherwise. Methods without a window (monitors, focus, processes, the capture clock) are the backend's; listing windows and resolving a target ask both. A native backend therefore needs nothing for headless pages: they work on every system that has a browser.
+
+On a system without a native backend, `platform/posix/` gives what is portable without a desktop: processes (`psutil` when it is installed, else `/proc`, else `ps`), `start_detached` (for the clip reaper) and `clock_100ns` (`time.monotonic_ns`). Its window methods raise `UnsupportedPlatform`, which `status.features.platform` reports as "native windows aren't supported yet; headless pages and files work". Headless pages, recordings of them, and the tools that work on files (`import_video`, `analyze_video`, `screenshot` of an image file) run as usual, and a URL launch is headless by default (`VISUAL_INSPECTION_HEADLESS=auto`).
+
+## Adding a native backend
+
+1. Create `platform/<system>/` with a class that subclasses `Platform` (or `PosixPlatform`, to keep its process methods) and overrides its methods.
+2. Return it from `load()` in `platform/__init__.py` for your `sys.platform`; `load()` wraps it with `routed()`.
+3. Report your optional pieces from `features()`, the way `platform/windows/__init__.py` does, and set `supported = True`.
+
+Nothing outside `platform/` imports an OS API, so no other module should need to change. A method you leave out keeps raising `UnsupportedPlatform`, and only the tools that call it are affected. You can port in the order below and ship after step 2. Once `supported` is true, `VISUAL_INSPECTION_HEADLESS=auto` opens URLs in visible windows wherever a display exists.
 
 ## Conventions
 
@@ -48,8 +59,8 @@ Recording needs only step 1 plus FFmpeg. Also implement:
 | `all_windows`, `new_windows`, `restored_size`, `is_console_window` | Tell which window a launch created. A program started minimized shows a minimized window, so its size is read as restored (the default returns the frame size); the system's text console of a command-line program is not adopted (the default says no window is one) | Compare window lists before and after |
 | `move_window`, `show_no_focus`, `restore_no_focus`, `send_to_back`, `park_offscreen`, `unpark` | Place a window without activating it | macOS: the AX API (`AXPosition`, `AXSize`). X11: `_NET_MOVERESIZE_WINDOW`, `_NET_RESTACK_WINDOW` |
 | `lock_focus`, `unlock_focus`, `give_focus_back` | Keep the user's window in front while something launches | May be no-ops that return `False` where the system has no such thing |
-| `process_tree`, `process_name`, `process_started`, `kill`, `pid_alive`, `close_windows_of` | Close what a launch started, and only that | `psutil` covers all of it portably; `pid_alive` already has a POSIX default |
-| `start_detached` | Start the helper that deletes expired captures after the server has gone | `subprocess.Popen(..., start_new_session=True)` |
+| `process_tree`, `process_name`, `process_started`, `kill`, `pid_alive`, `close_windows_of` | Close what a launch started, and only that | `PosixPlatform` has all but `close_windows_of` (`psutil`, `/proc` or `ps`); `pid_alive` has a POSIX default |
+| `start_detached` | Start the helper that deletes expired captures after the server has gone | `PosixPlatform` has it: `subprocess.Popen(..., start_new_session=True)` |
 | `browser_candidates` | Installed Chromium-family browsers | macOS: `/Applications/*.app/Contents/MacOS/*`, or `mdfind` by bundle id. Linux: nothing to do, `browsers.py` already searches the PATH |
 | `app_package` | Say when the server runs inside an application package that redirects its files, so the data folder can be put where every program finds it. Windows: an MSIX-packaged client, and whatever it starts, has its writes under `AppData` sent to the package's own folder; the backend makes a folder there and looks at its real path, because a child of a packaged app often has no package identity of its own | Optional: the default answers `None` (nothing is redirected). A sandboxed macOS app (a container under `~/Library/Containers`), or a Flatpak or Snap on Linux, is the same kind of thing: return a dict with `name`, `found_by` and `app_data` if the default data folder isn't one real place there |
 
@@ -72,6 +83,4 @@ Recording needs only step 1 plus FFmpeg. Also implement:
 
 ## Checking a backend
 
-- Every method of `Platform` that you leave out raises `UnsupportedPlatform`. Compare `vars(YourClass)` with `vars(Platform)` to list what is still missing.
-- `status.features` should name each piece your backend offers, and each one it cannot, with the reason.
-- Then drive the real server over MCP against real windows: `list_windows`, `screenshot`, `record_video`, `launch`, and `manage(action="close")`, in the porting order above.
+`tests/test_platform.py` has a test that the Windows backend overrides every method of `Platform`. Copy it for your class. `tests/test_headless.py` checks the routing and the POSIX pieces, and `tests/test_live_headless.py` runs headless pages through the real server on any system with a Chromium-family browser. The live tests (`tests/test_live*.py`, run with `VISUAL_INSPECTION_LIVE=1`) drive the real server over MCP against real windows. Their helpers for making test windows are Windows-only today; with those replaced, they are the acceptance test for a new backend.

@@ -988,7 +988,7 @@ def preview_live(hwnd: int, region, folder) -> dict:
     path = folder / f"live_{hwnd}_{int(time.time() * 1000) % 10 ** 9}.png"
     size = render.save(path, render.preview(img, f"live frame of '{win['title']}'  {w}x{h}", rp))
     out = {"path": str(path), "size": size, "tokens": render.approx_tokens(*size), "frame_size": [w, h],
-           "window": win, "note": "live previews are deleted after 10 minutes", **capture.backend_note()}
+           "window": win, "note": "live previews are deleted after 10 minutes", **capture.backend_note(hwnd)}
     if rp:
         z = max(1, min(8, 400 // rp[2]))
         crop = cv2.resize(img[rp[1]:rp[1] + rp[3], rp[0]:rp[0] + rp[2]], None, fx=z, fy=z,

@@ -5,10 +5,30 @@ from __future__ import annotations
 
 from .. import pins as pinning
 from ..platform import plat
+from ..platform.headless import SCREEN_NOTE as HEADLESS_NOTE
+
+
+def _headless_info(hwnd: int, frame_shape) -> dict:
+    """A headless page: the whole picture is the page (a full-page capture may run past the viewport), and
+    there is no screen around it."""
+    ih, iw = frame_shape[:2]
+    d = plat.describe(hwnd)
+    whole = [0, 0, iw, ih]
+    info = {"handle": int(hwnd), "title": d["title"], "process": d["process"], "class": d["class"],
+            "headless": True, "dpr": d["viewport"]["dpr"], "url": d.get("url"),
+            "screen_rect": list(d["rect"]), "frame_size": [iw, ih], "client_px": list(whole), "viewport_px": list(whole),
+            "client_screen_rect": list(d["rect"]), "monitor": None}
+
+    def to_frame(r):
+        return [int(v) for v in r]
+    info["_to_frame"] = to_frame
+    return info
 
 
 def window_info(hwnd: int, frame_shape) -> dict:
     """Where things are in the captured window image: the client area and, for a browser, the page."""
+    if plat.is_headless(hwnd):
+        return _headless_info(hwnd, frame_shape)
     ih, iw = frame_shape[:2]
     fx, fy, fw, fh = plat.frame_rect(hwnd)
     sx, sy = iw / max(1, fw), ih / max(1, fh)
@@ -63,6 +83,9 @@ def screen_map(win: dict | None, base=(0, 0)) -> dict | None:
     is the picture's top-left in the captured window image. None when the picture has no window."""
     if not win or not win.get("screen_rect") or not win.get("frame_size"):
         return None
+    if win.get("headless"):
+        return {"headless": True, "screen": None, "origin": [pinning.tidy(base[0]), pinning.tidy(base[1])],
+                "dpr": win.get("dpr") or 1.0, "note": HEADLESS_NOTE}
     sx, sy, sw, sh = win["screen_rect"]
     fw, fh = win["frame_size"]
     fx, fy = sw / max(1, fw), sh / max(1, fh)
@@ -77,7 +100,13 @@ def screen_map(win: dict | None, base=(0, 0)) -> dict | None:
     return out
 
 
-def screen_point(m: dict, x: float, y: float) -> dict:
+def screen_point(m: dict | None, x: float, y: float) -> dict:
+    if not m:
+        return {"screen": None}
+    if m.get("headless"):              # no screen: where it is in the page instead
+        px, py = m["origin"][0] + x, m["origin"][1] + y
+        return {"screen": None, "page_px": [pinning.tidy(px), pinning.tidy(py)],
+                "page_css": [pinning.tidy(px / m["dpr"]), pinning.tidy(py / m["dpr"])]}
     fx, fy = m.get("factor") or (1.0, 1.0)
     px, py = m["origin"][0] + x * fx, m["origin"][1] + y * fy
     # no "logical" (physical / dpi_scale of the whole desktop): that is right only on a primary monitor at
@@ -86,6 +115,8 @@ def screen_point(m: dict, x: float, y: float) -> dict:
             "in_monitor": [pinning.tidy(px - m["monitor_origin"][0]), pinning.tidy(py - m["monitor_origin"][1])]}
 
 
-def screen_box(m: dict, box) -> list:
+def screen_box(m: dict | None, box) -> list | None:
+    if not m or m.get("headless"):
+        return None
     fx, fy = m.get("factor") or (1.0, 1.0)
     return [pinning.tidy(m["origin"][0] + box[0] * fx), pinning.tidy(m["origin"][1] + box[1] * fy), pinning.tidy(box[2] * fx), pinning.tidy(box[3] * fy)]
