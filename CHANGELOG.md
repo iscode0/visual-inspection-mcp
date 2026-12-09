@@ -1,6 +1,29 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+### Feeds
+
+- **A `feed` tool** (`open`, `status`, `sample`, `close`) brings outside data in as a stream of timestamped samples: `events`, `values` (numbers such as a camera position), `frames` or `audio`. A feed is stored like a capture, with a `capture_id`, the same expiry and `keep`.
+- **Three transports:**
+  - a file: JSON lines, a JSON list or CSV of events or values, or a video, image sequence or audio file;
+  - any FFmpeg input (a camera, a capture card, a stream); it counts as starting a program (`exe`);
+  - a local endpoint on `127.0.0.1`: TCP JSON lines and HTTP POST on one port. The port is random unless `port` or `VISUAL_INSPECTION_FEED_PORT` fixes it.
+- **One clock:** every sample is placed on the clock recordings and screenshots use. A feed is stamped on arrival (jitter reported), or by the sender, with offset and drift fitted from sync messages or round-trip pings. Every mapping states its error in ms.
+- **Feeds in the existing tools:**
+  - keyframes from an events feed: `{"app_event": name, "feed": id}`, and `event_log: {"feed": id}` (`event_log` with a file still works);
+  - a values feed as a `track_motion` trace;
+  - a frames feed becomes an ordinary video capture when it is closed.
+- **A `compare_feeds` tool** lines two streams up and reports how they differ over time: bias, lag (cross-correlation), rms, the worst moments with their times, a residual series and an optional plot. Its inputs are values, a tracked screen position, events, or a video's changes. It gives no verdict about which stream is right, and marks differences smaller than the clock error.
+- **Off by default:** the endpoint needs `feeds` in `VISUAL_INSPECTION_ALLOW`.
+  - It accepts loopback only, with a random token per feed checked on every request.
+  - A non-loopback `Host` header is refused (DNS rebinding).
+  - CORS is answered only for loopback origins and pages opened from a file.
+  - Each feed has caps on rate, bytes per second, total bytes and duration.
+  - `status.policy` lists open endpoints. The log records opens, closes and refusals, never tokens or sample contents.
+- **Help:** `help("feed")`, its actions, `help("compare_feeds")`, and `help("feeds.protocol")` with general senders: Python over TCP, a web page with `fetch`, and `curl`.
+
+### Other changes
 
 - The intended install is now named: `pip install ".[recommended]"` (`[all]` still works). The README, `status` and the server instructions call the extra packages and programs "recommended" rather than "optional".
 - README: a clearer opening, badges and a use-cases list.

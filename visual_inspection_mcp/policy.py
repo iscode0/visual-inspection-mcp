@@ -13,6 +13,9 @@ Off unless allowed:
     http_hooks    screenshot_batch hooks {"type": "http"}: a request to any host
     any_path      file paths outside the allowed folders (the folder the server was started in, the clip
                   folder and VISUAL_INSPECTION_PATHS)
+    feeds         the feed endpoint: a listener on 127.0.0.1 that takes samples pushed by other programs
+                  (feed transport "endpoint"; one random token per feed). File feeds follow the path rules,
+                  FFmpeg feeds count as exe.
 
 On unless denied:
     exe           launch(exe=...): start any program
@@ -31,10 +34,12 @@ from pathlib import Path
 
 from .clips import ClipError, HOME, START_DIR, user_path
 
-DEFAULTS = {"shell_hooks": False, "http_hooks": False, "any_path": False,
+DEFAULTS = {"shell_hooks": False, "http_hooks": False, "any_path": False, "feeds": False,
             "exe": True, "js": True, "keys": True, "devtools": True, "save": True}
 WHAT = {"shell_hooks": "shell hooks (running a command)", "http_hooks": "HTTP hooks (sending a request)",
-        "any_path": "file paths outside the allowed folders", "exe": "starting a program with launch(exe=...)",
+        "any_path": "file paths outside the allowed folders",
+        "feeds": "a feed endpoint (a listener on 127.0.0.1 for samples pushed by other programs)",
+        "exe": "starting a program with launch(exe=...) or an FFmpeg feed input",
         "js": "running JavaScript in a launched page", "keys": "posting key presses to a window",
         "devtools": "the DevTools port of a launched browser", "save": "writing a pins layout file"}
 ALLOW_ENV, DENY_ENV, PATHS_ENV = "VISUAL_INSPECTION_ALLOW", "VISUAL_INSPECTION_DENY", "VISUAL_INSPECTION_PATHS"

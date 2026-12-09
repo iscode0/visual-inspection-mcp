@@ -29,6 +29,12 @@ def shutdown() -> None:
             pass
     server.recorders.clear()
     try:
+        closed = server.feeds.close_all("server stop")     # listeners, FFmpeg readers; frames become captures
+        if closed:
+            logs.log.info("closed %d feed(s) at server stop", len(closed))
+    except Exception as e:
+        logs.log.warning("closing feeds at server stop failed: %r", e)
+    try:
         launcher.close_all(server.launches)      # close what the launch tool opened and delete its profiles
     except Exception:
         pass

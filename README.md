@@ -21,6 +21,7 @@ An agent that changes a user interface usually can't see the result. With this s
 - **Video of one window**, with frame times from the compositor. `analyze_video` answers when something appeared, flashed, moved or froze. `track_motion` follows a region and fits a spring to it (overshoot, settle time, damping). `motion_image` draws a kymograph or an onion skin.
 - **Polite launching:** `launch` opens a URL, a file or a program on a monitor you aren't using, without taking the focus, and `manage` closes it again.
 - **Places you can name:** pins, regions and a 3×3 drill-down grid, each convertible to screen coordinates for a clicking tool.
+- **Feeds:** your app's own data (events, values such as a camera position, rendered frames, audio) streamed in from a file, FFmpeg, or a local endpoint, on the same clock as the recordings. `compare_feeds` shows where two streams disagree, by how much and when, for example a camera position the engine reports against where the object moved on screen.
 
 ## Use cases
 
@@ -28,6 +29,7 @@ An agent that changes a user interface usually can't see the result. With this s
 - **Animation and game feel:** measure timing, overshoot, stutter and hitches frame by frame.
 - **Visual regression checks:** compare before and after screenshots or recordings of the same window.
 - **3D and art assets:** contact sheets of several views, zooms on seams and z-fighting, and lighting-safe colour checks.
+- **Internals against the screen:** an app's or engine's own state (events, positions, physics values) lined up with what was actually drawn, to find lag, judder or logs that say all is well while the screen says otherwise.
 - **Computer use:** numbered layout maps, pins and a drill-down grid that convert to screen coordinates for clicking.
 
 ## Requirements
@@ -135,6 +137,8 @@ The `env` block is optional. File paths a client passes must be inside the folde
 | `compare_videos` | The same timing questions on two recordings, before and after a change |
 | `track_motion` | Follows a region through a recording: path, speed, spring fit, step evenness, wobble |
 | `motion_image` | A kymograph or an onion skin of a recording |
+| `feed` | Brings outside data in as a feed: an app's events or values, or frames and audio, on the tool's own clock |
+| `compare_feeds` | Lines two streams up on the shared clock and reports how they differ over time: bias, lag, rms, worst moments |
 | `help` | Explains a tool, one of its actions or a workflow: options, defaults, a worked example and common mistakes |
 <!-- /tools -->
 
@@ -268,6 +272,37 @@ pins        {"action": "scope", "target": {"launch": "l_806f9c"}, "scope": ""}
 
 Each `grid` call returns a picture of one cell with its nine sub-cells numbered, so `"3.3.8"` is cell 8 of cell 3 of cell 3. `get` returns every pin and region as window pixels and as `screen` pixels, which a clicking tool can use. With a region as the `scope`, live captures of the window show only that region until the scope is cleared. A pin is a position in the window. It follows a resize, but it doesn't follow content that moves. Pins last for the session unless you save them with `action: "save"`.
 
+### Feeds: bring in your app's own data
+
+A feed is a stream of timestamped samples from outside the tool. An app, a test harness or a script sends them, and the tool places every sample on its own clock and states the error of that mapping in ms.
+
+```text
+feed           {"action": "open", "kind": "values", "transport": "endpoint", "clock": "sender", "name": "camera"}
+feed           {"action": "sample", "id": "c_f3ed0a11", "last": 3}
+compare_feeds  {"a": {"feed": "c_f3ed0a11", "field": "x"}, "b": {"feed": "c_f3ed0b22", "field": "x"}, "options": {"max_lag_ms": 200}}
+feed           {"action": "close", "id": "c_f3ed0a11"}
+```
+
+`open` returns the feed's `capture_id`, a port and a token. The endpoint listens on `127.0.0.1` only and is off until the server's owner adds `feeds` to `VISUAL_INSPECTION_ALLOW`. A sender is a few lines in any language, one JSON object a line:
+
+```python
+import json, socket, time
+PORT, FEED, TOKEN = 50123, "c_...", "..."            # from feed(action="open")
+s = socket.create_connection(("127.0.0.1", PORT))
+send = lambda o: s.sendall((json.dumps(o) + "\n").encode())
+send({"feed": FEED, "token": TOKEN})
+for i in range(600):                                 # ten seconds at 60 a second
+    send({"t": time.time(), "x": 100 + i})
+    time.sleep(1 / 60)
+s.close()
+```
+
+A web page can `fetch` POST to `http://127.0.0.1:PORT/feed/FEED` with an `X-Feed-Token` header, and a one-off event is a `curl` call. `help("feeds.protocol")` has both, plus the clock options, binary frames and audio.
+
+- **Other sources:** a file (JSON lines or CSV of events or values, a video, an image sequence, an audio file) or any FFmpeg input (a camera, a capture card, a stream).
+- **Where feeds go:** an events feed gives keyframes (`{"app_event": "jump", "feed": "<id>"}`), a values feed is a `track_motion` trace, and a frames feed becomes a normal video capture when it closes.
+- **`compare_feeds`** takes values, a tracked screen position, events or a video's changes. It returns bias, lag, rms, the worst moments with their times and an optional plot. It never says which stream is right, and marks a difference smaller than the clock error as such.
+
 ### Clean up
 
 ```text
@@ -293,6 +328,7 @@ All settings are environment variables of the server, set where the client regis
 | `VISUAL_INSPECTION_ALLOW`, `VISUAL_INSPECTION_DENY` | Capabilities to switch on or off (see [Security and trust](#security-and-trust)) |
 | `VISUAL_INSPECTION_PATHS` | Extra folders that file paths may point into, separated by `;` |
 | `VISUAL_INSPECTION_KEEP_LEFTOVERS=1` | Programs that a killed server left running are not closed at the next start |
+| `VISUAL_INSPECTION_FEED_PORT` | A fixed port for feed endpoints. Unset: a random free port |
 | `VISUAL_INSPECTION_NO_WMI=1` | Starts programs as ordinary child processes, for machines that block process creation through WMI |
 
 **Data folder.** Captures, throwaway browser profiles, launch records and the log are kept in `%LOCALAPPDATA%\visual-inspection-mcp`, in the folders `clips`, `profiles`, `launches` and `logs`. Nothing is written into the package folder. `status` reports the real paths under `folders`.
@@ -313,13 +349,15 @@ All settings are environment variables of the server, set where the client regis
 | Run JavaScript in a page it launched | `js` hooks and the camera helper | On | `VISUAL_INSPECTION_DENY=js` |
 | Post key presses to a window | `recording(action="key")`, `keys` in `record_video` | On | `VISUAL_INSPECTION_DENY=keys` |
 | Write a layout file | `pins` save, a `.json` file inside the allowed folders | On | `VISUAL_INSPECTION_DENY=save` |
+| Receive data from programs on this computer | `feed` endpoints, on `127.0.0.1` with a token per feed | Off | `feeds` in `VISUAL_INSPECTION_ALLOW` |
 | See any window and its title | Every capture tool and `list_windows` | On | Deny the tools in the client |
 | Move, restore or hide a window | `list_windows(action=...)`, viewport sizes | On | Deny the tool in the client |
 
-- **The switches** take capability names separated by commas (`shell_hooks`, `http_hooks`, `any_path`, `exe`, `js`, `keys`, `devtools`, `save`) or `all`. `DENY` wins over `ALLOW`. A refused call says which switch applies, and `status` lists the settings in force under `policy`.
+- **The switches** take capability names separated by commas (`shell_hooks`, `http_hooks`, `any_path`, `feeds`, `exe`, `js`, `keys`, `devtools`, `save`) or `all`. `DENY` wins over `ALLOW`. A refused call says which switch applies, and `status` lists the settings in force under `policy`.
 - **Allowed folders** are the folder the server was started in, the captures folder, and the folders in `VISUAL_INSPECTION_PATHS`. No client's own folder is allowed by default: a screenshot saved by another tool is wherever that tool's client keeps its files, so add that folder (`VISUAL_INSPECTION_PATHS=C:\path\to\folder`, then restart the server) to inspect it.
 - **Hooks are off by default** because a hook is a command inside a nested argument, where an approval prompt is easy to skim past. `launch(exe=...)` stays on because starting a program is what `launch` is for. It is still command execution, so deny `exe` if the client shouldn't have it.
 - **The DevTools port.** A browser opened by `launch` listens for the DevTools protocol on `127.0.0.1`, on a port the browser picks, until it closes. The port has no password: any process of any user on the computer can drive that browser while it is open. Nothing outside the computer can reach it. `launch(devtools=false)` leaves it off for one launch and `VISUAL_INSPECTION_DENY=devtools` for all of them; page elements, `js` hooks and viewport checks then don't work.
+- **Feed endpoints** accept only loopback connections, check the feed's token on every request, refuse a non-loopback `Host` header (DNS rebinding), and answer browser CORS only for loopback origins and pages opened from a file. Each feed has caps on rate, bytes and duration. The log records opens, closes and refusals, never tokens or sample contents.
 - **Nothing is uploaded.** Captures are PNG and video files in the data folder, deleted when they expire. The log holds window titles, paths and URLs.
 - **If the client kills the server outright,** windows opened by `launch` stay open. At its next start the server closes a leftover browser and deletes its profile. A program started with `exe` is asked to close, as its close button would, and is never ended by force.
 
@@ -327,7 +365,8 @@ All settings are environment variables of the server, set where the client regis
 
 - **Automatic detection can fail.** Layout regions found from pixels, `detect`, `trim`, seams, flicker, colour keys, change detection and the wait for a new frame are best-effort. Each such result says where it came from (`source`) and what to check (`verify`). When one looks off, use a manual method: pins, an explicit region, a grid path, or the app's own structure (page elements, UI Automation). Or look at the picture.
 - **It measures pixels and doesn't understand them.** It finds that something changed, when, and in which colour. What the change means is for the agent to judge from the picture.
-- **Windows only.** One window per recording, no audio, and at most 120 s a recording (60 s for the replay buffer).
+- **Windows only.** One window per recording, and at most 120 s a recording (60 s for the replay buffer). Recordings have no audio. Audio feeds are stored and placed on the clock, but not analysed.
+- **Feeds:** a feed's clock can't yet be synced from a flash on screen (`event_log` with `clock: "app"` still does this for log files). A frames feed reaches the video tools only once it is closed. FFmpeg inputs are stamped on arrival.
 - **Frames arrive only when the window redraws.** Judge a recording by `capture_health.fps_active` and `idle_share`. An event that lasts one frame can be missed when the capture rate is at or below the app's redraw rate.
 - **A covered Chromium window slows itself down** unless `launch` started it. The server warns about this but can't measure it.
 - **Minimized windows can't be captured,** and Windows throttles windows that are fully off screen.

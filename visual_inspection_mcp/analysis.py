@@ -651,8 +651,14 @@ def load_event_log(clip: Clip, spec: dict) -> dict:
     clock "app":  the log's times are on the app's own clock; ``sync`` names a log event that is visible
                   in the video (a one-frame flash is ideal). The tool finds it and derives the offset.
     """
+    if isinstance(spec, dict) and spec.get("feed"):      # an events feed (feed tool): already on the wall clock
+        from .feeds.store import events_by_name
+        if not clip.has_wall:
+            raise ClipError(f"capture {clip.id} has no wall-clock times, so events of a feed cannot be placed on it")
+        return events_by_name(str(spec["feed"]))
     if not isinstance(spec, dict) or not spec.get("path"):
-        raise UsageError('event_log needs {"path": file}: a JSON list, {"events": [...]} or JSON lines')
+        raise UsageError('event_log needs {"path": file} (a JSON list, {"events": [...]} or JSON lines) or {"feed": id} '
+                         "(an events feed)")
     rows = inputs.read_rows(spec["path"], "event log", ("events",))
     tf, nf = spec.get("time_field", "t_wall"), spec.get("name_field", "name")
     clock = spec.get("clock", "wall")

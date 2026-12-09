@@ -644,7 +644,7 @@ def open_sequences(ctx) -> list[dict]:
     """Caller-driven sequences that were started and not ended (for status)."""
     out = []
     for c in list(ctx.store.clips.values()):
-        seq = c.source.get("sequence") or {}
+        seq = (getattr(c, "source", None) or {}).get("sequence") or {}      # a feed has no source
         if seq.get("mode") == "caller" and seq.get("state") == "open":
             out.append({"sequence_id": c.id, "shots": len(seq["shots"]), "window": c.source.get("title"),
                         "expires_in_s": None if c.keep else round(c.expires - time.time(), 1)})

@@ -25,6 +25,7 @@ from . import __version__, helpdocs, stills, tracking, validate
 from .clips import ClipError, ClipStore, DEFAULT_TTL_S, HOME, clamp_ttl, iso
 from .clips import import_video as import_video_file
 from .errors import MissingDependency, TargetError, UsageError
+from .feeds import compare as feed_compare, endpoint as feed_endpoint, store as feeds
 from .platform import plat
 
 INSTRUCTIONS = """Use this when you need to see or check what an app shows, still or moving: take a
@@ -50,7 +51,8 @@ Pictures report size and tokens (about width x height / 750: an estimate, status
 Regions: [x, y, w, h]. Video tools take fractions of the captured window image (title bar and border
 included); screenshot tools take native px of the stored image, or fractions when every value is <= 1.
 Keyframes: {"video_s": 1.5} | {"wall": "13:10:31.8"} (or ISO 8601, epoch) | {"mark": name} |
-{"app_event": name} (needs event_log).
+{"app_event": name} (with "feed": id, an events feed, or event_log).
+Feeds (feed, compare_feeds) put an app's own events and values, or a device's frames, on the same clock.
 Frames arrive only when the window redraws: judge capture rate by capture_health.fps_active and
 idle_share. A covered Chromium window slows its own timers and rendering; capture_health says when that
 was possible.
@@ -66,6 +68,7 @@ Call help(topic) for details and worked examples; help() lists topics."""
 
 mcp = MCPServer("visual_inspection", instructions=INSTRUCTIONS, version=__version__)
 store = ClipStore()
+feeds.bind(store)
 recorders: dict[str, capture.Recorder] = {}
 launches: dict[str, launcher.Launch] = {}
 _seq = [0]
@@ -358,7 +361,7 @@ async def status(errors: int = 5, since: str = "", export: str = "") -> dict:
             "features": feats,
             "tokens": config.token_state(),
             "folders": config.folders(),
-            "policy": policy.state(),
+            "policy": {**policy.state(), "open_endpoints": feed_endpoint.open_endpoints()},
             "log": {**logs.state(), "recent": recent, **({"export": shared} if shared else {})},
         }
         if plat.supported:
@@ -978,6 +981,46 @@ async def motion_image(capture_id: str, spec: dict, event_log: dict | None = Non
     Returns {verdict, kind, path, size, tokens, frames, ms_per_row, how_to_read}.
     """
     return await _run(lambda: tracking.picture(store.get(capture_id), spec, event_log))
+
+
+# ------------------------------------------------------------------ feeds
+
+@mcp.tool()
+async def feed(action: str, id: str = "", kind: str = "", transport: dict | str = "",
+               clock: dict | str = "", limits: dict | None = None, port: int = 0, last: int = 5,
+               name: str = "", keep: bool = False, ttl_s: float = DEFAULT_TTL_S) -> dict:
+    """Bring an app's own events or values, or a device's frames, in as a feed: timestamped samples on this tool's
+    clock, lined up with captures.
+
+    action "open": kind "frames" | "audio" | "events" | "values"; transport "endpoint" (127.0.0.1; the owner must
+      allow "feeds") | {"file": path} | {"ffmpeg": [args]}; clock "arrival" | "sender"; limits, port, name, keep,
+      ttl_s. "status", "sample", "close" (frames become a video).
+    Use in keyframes {"app_event", "feed"}, track_motion trace {"feed"}, compare_feeds. help("feeds.protocol").
+    """
+    def go():
+        _switch("feed", action)
+        if action == "open":
+            return feeds.open_feed(_need(kind, "kind", action), _need(transport, "transport", action), clock, limits,
+                                   port, name, keep, ttl_s)
+        if action == "status":
+            return feeds.status(id)
+        _need(id, "id (a feed's capture_id)", action)
+        if action == "sample":
+            return feeds.sample(id, last)
+        return feeds.close_feed(id)
+    return await _run(go)
+
+
+@mcp.tool()
+async def compare_feeds(a: dict, b: dict, options: dict | None = None, plot: bool = False) -> dict:
+    """Line two streams up on the shared clock: how they differ over time (bias, lag, rms, worst moments), e.g. an
+    app's values against a tracked position, events against detected changes. Facts, no verdict.
+
+    a, b: {"feed": id, "field" | "event"} | {"track": {"capture_id", "window"}, "field"} | {"changes": {"capture_id",
+      "region"}} | {"frames": id}. options: {"scale", "offset", "fit", "max_lag_ms"}; plot. Differences inside the
+      clock error are flagged.
+    """
+    return await _run(lambda: feed_compare.compare(a, b, options, plot))
 
 
 @mcp.tool(name="help", structured_output=False)

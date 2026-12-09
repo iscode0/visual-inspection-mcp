@@ -65,7 +65,7 @@ TITLE_KEYS = ("title", "wait_title", "url", "query", "text", "name", "window", "
 # values of these keys are paths on export, whatever they look like (relative, UNC, drive): folder -> placeholder
 PATH_KEYS = ("path", "file", "exe", "folder", "profile_dir", "args", "crop_path", "redacted_log", "full_table_csv",
              "stored_in", "cwd")
-MASKED_KEYS = ("headers", "command", "body")      # never written to the log, at any level
+MASKED_KEYS = ("headers", "command", "body", "token", "samples")   # never written to the log, at any level
 SAFE_HEADS = ("<TOOL>", "<TEMP>", "<DATA>")                  # a file name under these was made by the tool: it stays readable
 
 log = logging.getLogger("visual_inspection_mcp")

@@ -143,6 +143,7 @@ class Clip:
         self.keep, self.ttl_s = keep, ttl_s
         self.created = created or time.time()
         self.expires = time.time() + ttl_s      # wall clock: it is stored on disk and shared between servers
+        self.feed: dict | None = None           # a frames feed this clip was made from (feeds/): its name and clock
         self._save_lock = threading.Lock()
 
     # ---- basic facts
@@ -189,6 +190,7 @@ class Clip:
             "source": self.source, "keep": self.keep,
             "expires_in_s": None if self.keep else round(self.expires - time.time(), 1),
             "folder": str(self.folder),
+            **({"feed": self.feed} if self.feed else {}),
         }
 
     # ---- persistence
@@ -205,6 +207,8 @@ class Clip:
                     "width": self.width, "height": self.height, "source": self.source, "health": self.health,
                     "marks": self.marks, "states": self.states, "keep": self.keep, "ttl_s": self.ttl_s,
                     "created": self.created, "expires": self.expires}
+            if self.feed:
+                meta["feed"] = self.feed
             files.write_atomic(self.folder / "meta.json", json.dumps(meta))
             (self.folder / MARKER).unlink(missing_ok=True)
             self._written = (self.keep, self.expires)      # what this process last put on disk
@@ -219,9 +223,11 @@ class Clip:
         if meta["id"] != Path(folder).name:
             raise ClipError(f"{folder} holds the record of another clip ({meta['id']!r})")
         c.expires = meta["expires"]
+        c.feed = meta.get("feed")
         c._written = (c.keep, c.expires)
         c._frames_written = True
         return c
+
 
     # ---- decoding
     def decode(self, indices: list[int] | None = None):
@@ -280,6 +286,29 @@ class Clip:
                                                                 ": the file is shorter than its frame table, or unreadable"))
 
 
+def load_record(folder: Path):
+    """What a clip folder holds: a Clip, or an open or finished feed of events, values or audio (feeds/)."""
+    try:
+        meta = json.loads((Path(folder) / "meta.json").read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise ClipError(f"{folder} holds an unreadable record") from e
+    if isinstance(meta, dict) and meta.get("record") == "feed":
+        from .feeds.store import Feed
+        return Feed.load(Path(folder), meta)
+    return Clip.load(Path(folder))
+
+
+def _dropped(record) -> None:
+    """A record leaves the store (released, expired or deleted by hand): let it stop what it runs first (a
+    feed's listener, its FFmpeg process, its encoder), so that nothing keeps its folder open."""
+    stop = getattr(record, "on_drop", None)
+    if stop is not None:
+        try:
+            stop()
+        except Exception as e:      # a record that cannot stop cleanly must not stop the sweep
+            logging.getLogger("visual_inspection_mcp").warning("closing %s on its removal failed: %r",
+                                                               getattr(record, "id", "?"), e)
+
 def resolve_keyframe(clip: Clip, key: dict, app_events: dict | None = None) -> dict:
     """Resolve a keyframe spec to video time. Exactly one key:
 
@@ -298,8 +327,15 @@ def resolve_keyframe(clip: Clip, key: dict, app_events: dict | None = None) -> d
             raise ClipError(f"no mark {key['mark']!r}; marks: {sorted(clip.marks)}")
         t, base = clip.video_of_wall(clip.marks[key["mark"]]), "mark"
     elif "app_event" in key:
+        if key.get("feed"):          # an events feed: its times are on this tool's wall clock already
+            from .feeds.store import events_by_name
+            app_events = events_by_name(key["feed"])
+            if not clip.has_wall:
+                raise ClipError(f"capture {clip.id} has no wall-clock times (a file imported without wall_start), so "
+                                "events of a feed cannot be placed on it")
         if not app_events:
-            raise UsageError.about("keyframes", "keyframe uses app_event but no event_log was given")
+            raise UsageError.about("keyframes", 'keyframe uses app_event but names no events feed ("feed": id) and no '
+                                   "event_log was given")
         hits = app_events["by_name"].get(key["app_event"], [])
         k = int(key.get("occurrence", 0))
         if k >= len(hits):
@@ -310,8 +346,13 @@ def resolve_keyframe(clip: Clip, key: dict, app_events: dict | None = None) -> d
     else:
         raise UsageError.about("keyframes", "keyframe needs one of: video_s, wall, mark, app_event")
     f = clip.frame_at(t)
-    return {"time_base": base, "video_s": round(t, 4), "wall": iso(clip.wall_of_video(t)),
-            "frame": f, "inside_clip": bool(-1e-6 <= t <= clip.duration + clip.nominal_interval)}
+    out = {"time_base": base, "video_s": round(t, 4), "wall": iso(clip.wall_of_video(t)),
+           "frame": f, "inside_clip": bool(-1e-6 <= t <= clip.duration + clip.nominal_interval)}
+    mapping = (app_events or {}).get("mapping") or {} if base == "app_event" else {}
+    if mapping.get("feed"):          # a feed's time against the capture's: say how well the two clocks agree
+        out["feed"] = mapping["feed"]
+        out["clock_error_ms"] = mapping.get("clock_error_ms")
+    return out
 
 
 class ClipStore:
@@ -373,13 +414,16 @@ class ClipStore:
             self.clips[clip.id] = clip
         return clip
 
-    def get(self, clip_id: str) -> Clip:
-        """Fetch a clip and refresh its TTL (each use keeps it alive for another ttl_s)."""
+    def get(self, clip_id: str, feed_ok: bool = False) -> Clip:
+        """Fetch a clip and refresh its TTL (each use keeps it alive for another ttl_s). A feed that is not
+        (yet) a video is refused unless ``feed_ok``: the tools that take a capture need frames."""
         self.sweep()
         with self.lock:
             c = self.clips.get(clip_id)
             if c is None:
                 raise ClipError(f"unknown or expired clip {clip_id!r}; known: {sorted(self.clips)}")
+            if not feed_ok and not isinstance(c, Clip):
+                raise ClipError(c.not_a_video())
             c.expires = time.time() + c.ttl_s
             c.save()
             return c
@@ -391,7 +435,7 @@ class ClipStore:
             clip.save()
 
     def retain(self, clip_id: str, keep: bool | None, ttl_s: float | None) -> Clip:
-        c = self.get(clip_id)
+        c = self.get(clip_id, feed_ok=True)
         with self.lock:
             if keep is not None:
                 c.keep = bool(keep)
@@ -406,6 +450,7 @@ class ClipStore:
             c = self.clips.pop(clip_id, None)
         if c is None:
             return False
+        _dropped(c)
         shutil.rmtree(c.folder, ignore_errors=True)
         return True
 
@@ -436,7 +481,7 @@ class ClipStore:
                 if mem is not None and (mem.keep or mem.expires > now):
                     continue
                 try:
-                    disk = Clip.load(d)
+                    disk = load_record(d)
                 except Exception:
                     # Unreadable. It may be another server in the middle of a write, so it is left for a
                     # later sweep; only a folder of ours whose record has stayed unreadable goes.
@@ -457,11 +502,13 @@ class ClipStore:
                     mem.keep, mem.ttl_s, mem.expires = disk.keep, disk.ttl_s, disk.expires
                     mem._written = (disk.keep, disk.expires)
                     continue
-                self.clips.pop(d.name, None)
+                gone = self.clips.pop(d.name, None)
+                if gone is not None:
+                    _dropped(gone)
                 shutil.rmtree(d, ignore_errors=True)
                 removed.append(d.name)
             for k in [k for k in self.clips if k not in on_disk]:  # deleted by another server or by hand
-                del self.clips[k]
+                _dropped(self.clips.pop(k))
         if removed or len(self.orphans_removed) > orphans:
             logging.getLogger("visual_inspection_mcp").info("sweep: deleted expired %s; orphan folders %s", removed,
                                                 self.orphans_removed[orphans:])
@@ -483,8 +530,9 @@ class ClipStore:
 
 
 def import_video(store: ClipStore, path: str, wall_start=None, keep: bool = False,
-                 ttl_s: float = DEFAULT_TTL_S) -> Clip:
-    """Register an existing video file as a clip. The file is referenced, never copied or deleted."""
+                 ttl_s: float = DEFAULT_TTL_S, into: tuple[str, Path] | None = None) -> Clip:
+    """Register an existing video file as a clip. The file is referenced, never copied or deleted.
+    ``into``: an id and folder made already (a feed's); a file inside that folder then belongs to the clip."""
     from . import policy
     src = policy.path(path, "read")
     if not src.is_file():
@@ -542,12 +590,14 @@ def import_video(store: ClipStore, path: str, wall_start=None, keep: bool = Fals
                     pts[k] = pts[k - 1] + 1 / fps
     t_video = pts - pts[0]
     w0 = parse_wall(wall_start) if wall_start is not None else float("nan")
-    cid, folder = store.new_folder()
+    cid, folder = into or store.new_folder()
+    owned = into is not None and os.path.normcase(str(src.parent)) == os.path.normcase(str(Path(folder).resolve()))
     try:
-        clip = Clip(cid, folder, src, False, int(st["width"]), int(st["height"]), t_video, w0 + t_video,
+        clip = Clip(cid, folder, src, owned, int(st["width"]), int(st["height"]), t_video, w0 + t_video,
                     {"kind": "file", "path": str(src), "fps": round(fps, 3), "change_driven": False},
                     {"backend": "file", "fps_requested": None}, keep=keep, ttl_s=clamp_ttl(ttl_s))
         return store.add(clip)
     except BaseException:
-        store.discard_folder(folder)
+        if into is None:
+            store.discard_folder(folder)
         raise

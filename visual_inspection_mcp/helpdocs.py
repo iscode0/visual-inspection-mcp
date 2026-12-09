@@ -32,6 +32,7 @@ import re
 # the ids the examples use, so that every example reads as part of one session
 LAUNCH, STILL, LAYOUT, SEQUENCE, VIDEO, VIDEO_B, RECORDING, BUFFER = (
     "l_806f9c", "c_ad0de1f1", "c_e65c8b60", "c_74066dff", "c_dc0f4feb", "c_5b1e77a2", "r_1", "b_1")
+FEED, FEED_B = "c_f3ed0a11", "c_f3ed0b22"      # two values feeds
 WIN = {"launch": LAUNCH}
 
 # A tool whose one argument picks what it does: {tool: (argument, values)}. The server refuses any other
@@ -44,6 +45,7 @@ SWITCHES: dict[str, tuple[str, tuple[str, ...]]] = {
     "compare_screenshots": ("mode", ("before_after", "reference")),
     "screenshot_sequence": ("action", ("start", "shot", "end")),
     "recording": ("action", ("start", "stop", "buffer_start", "buffer_save", "mark", "key")),
+    "feed": ("action", ("open", "status", "sample", "close")),
 }
 
 # what a call means when it leaves that argument out
@@ -97,10 +99,12 @@ TOPICS: dict[str, dict] = {}
 
 
 def _t(name: str, summary: str, about: str = "", options=(), example=None, mistakes=(), related=(), steps=(),
-       within: tuple[str, str] | None = None) -> None:
+       within: tuple[str, str] | None = None, verbatim: str = "") -> None:
+    """``verbatim``: text shown as written, line by line (code a sender runs), after ``about``."""
     assert name not in TOPICS, name
     TOPICS[name] = {"summary": summary, "about": " ".join(about.split()), "options": list(options), "example": example,
-                    "mistakes": list(mistakes), "related": list(related), "steps": list(steps), "within": within}
+                    "mistakes": list(mistakes), "related": list(related), "steps": list(steps), "within": within,
+                    "verbatim": verbatim.strip("\n")}
 
 
 # ------------------------------------------------------------------ subjects that run through several tools
@@ -187,7 +191,8 @@ _t("keyframes", "The moment a video question is aimed at: {\"video_s\"} | {\"wal
        ("wall", "wall-clock time: \"13:10:31.8\", ISO 8601 or epoch. Not for a video imported without wall_start."),
        ("mark", "a mark stored while recording: recording(action=\"mark\"), recording(action=\"key\") or "
                 "record_video(keys=...). The best choice: set it just before you trigger the thing."),
-       ("app_event", "an event of the app's own log; needs event_log. \"occurrence\": n picks the n-th (from 0)."),
+       ("app_event", "an event of the app's own: with \"feed\": id it is read from an events feed (see help(\"feed\")), "
+                     "otherwise from event_log. \"occurrence\": n picks the n-th (from 0)."),
    ],
    example=("video_frame", {"capture_id": VIDEO, "keyframe": {"mark": "open"}}),
    mistakes=[
@@ -248,8 +253,10 @@ _t("security", "What a client can do through this server, what is off by default
    started in, the captures folder, and VISUAL_INSPECTION_PATHS). On by default: starting programs
    (launch exe), JavaScript in a launched page (js hooks, the camera helper), posted keys, the DevTools
    port of a launched browser (127.0.0.1 only), and saving a pins layout file. The owner changes these
-   with VISUAL_INSPECTION_ALLOW and VISUAL_INSPECTION_DENY (shell_hooks, http_hooks, any_path, exe, js,
-   keys, devtools, save). A refused call says which setting applies; status.policy lists what is in
+   with VISUAL_INSPECTION_ALLOW and VISUAL_INSPECTION_DENY (shell_hooks, http_hooks, any_path, feeds, exe,
+   js, keys, devtools, save). feeds (off by default) is the feed endpoint: a listener on 127.0.0.1 that
+   other programs push samples to, with one token per feed; status.policy.open_endpoints lists the
+   listeners that are open. A file feed follows the folder rules; an FFmpeg feed input counts as exe. A refused call says which setting applies; status.policy lists what is in
    force. An agent cannot change them: ask the user.
    To let file paths point into another folder, the owner sets VISUAL_INSPECTION_PATHS=<folder> (several
    separated by ";" on Windows) where the client registers the server, and restarts it. No client's own
@@ -1253,7 +1260,8 @@ _t("track_motion", "Follows a region through a recording: path, speed, spring fi
                   "frame, with visible edges or texture; \"reference\": \"keyframe\" (default) | \"start\" | {keyframe}; "
                   "\"method\": \"template\" (default, sub-pixel) | \"flow\" (things that change shape); "
                   "\"rotation\": true; \"relative_to\": {\"region\": [...]} | \"background\"; "
-                  "\"analyses\": [\"spring\", \"evenness\", \"spectrum\"]; \"trace\": {\"path\", ...}; "
+                  "\"analyses\": [\"spring\", \"evenness\", \"spectrum\"]; \"trace\": {\"path\", ...} or "
+                  "{\"feed\": id, \"x_field\", \"y_field\"} (a values feed, already on the shared clock); "
                   "\"plot\": true, \"filmstrip\": true, \"onion\": false, \"strip_frames\": 8, \"max_points\": 120}."),
        ("event_log", "for {\"app_event\"} keyframes."),
    ],
@@ -1307,6 +1315,165 @@ _t("motion_image.onion", "Several frames laid over the still background, the ear
    mistakes=["A region that covers only the start: the thing leaves it. Cover the whole path."],
    related=["motion_image", "motion_image.kymograph"])
 
+# ------------------------------------------------------------------ feeds
+
+_t("feed", "Brings outside data in as a feed: an app's events or values, or frames and audio, on the tool's own clock",
+   """A feed is a stream of timestamped samples of one kind (frames, audio, events, values), stored like a
+   capture: a capture_id, ten minutes after its last use unless kept, restart-safe. It comes from a file,
+   an FFmpeg input (camera, capture card, stream, test source) or the loopback endpoint that another
+   program posts to. Every sample is placed on the wall clock recordings use, with a stated error
+   (clock.error_ms), so a feed lines up with captures: keyframes {"app_event", "feed"}, track_motion
+   trace {"feed"}, compare_feeds. A frames feed becomes a video capture when closed.""",
+   options=[
+       ("action", "\"open\" | \"status\" | \"sample\" | \"close\"."),
+       ("id", "status, sample, close: the feed's capture_id."),
+   ],
+   example={"action": "open", "kind": "values", "transport": "endpoint", "clock": "sender", "name": "camera"},
+   mistakes=[
+       "The endpoint is off unless the server's owner adds feeds to VISUAL_INSPECTION_ALLOW: the refusal says so. "
+       "A file feed works without it.",
+       "A sender that sends no times of its own is stamped on arrival: order is exact, absolute time is late by the "
+       "transport. Send \"t\" and sync points (help(\"feeds.protocol\")) when milliseconds matter.",
+   ],
+   related=["feed.open", "feeds.protocol", "compare_feeds", "keyframes", "security"])
+
+_t("feed.open", "Opens a feed of one kind over a file, an FFmpeg input or the loopback endpoint",
+   """The endpoint answers with a port and a token: give both to the sender. Feeds opened without a port
+   share one random port; port (or VISUAL_INSPECTION_FEED_PORT) fixes it. Caps per feed: rate (samples a
+   second), bytes_per_s, total_bytes and duration_s; a sample over a cap is refused with an error that
+   names it, and is counted.""",
+   options=[
+       ("kind", "required: \"frames\" | \"audio\" | \"events\" | \"values\"."),
+       ("transport", "required: \"endpoint\" | {\"file\": path, \"time_field\": \"t\", \"sync\": [{\"t\", \"wall\"}], "
+                     "\"wall_start\", \"fps\"} (JSON lines, JSON, CSV; a video, an image sequence img_%04d.png, or audio) "
+                     "| {\"ffmpeg\": [input args], \"size\": [w, h], \"rate\", \"channels\"} (frames or audio)."),
+       ("clock", "\"arrival\" (default for the endpoint and FFmpeg: stamped on arrival) | \"sender\" (default for a "
+                 "file: the samples' \"t\", mapped by sync points) | {\"mode\": \"sender\", \"unit\": \"ms\", "
+                 "\"epoch\": true} when t is the local wall clock (Date.now(), time.time())."),
+       ("limits", "{\"rate\", \"bytes_per_s\", \"total_bytes\", \"duration_s\"}; feed(action=\"status\") lists the "
+                  "defaults and the ceilings."),
+       ("port", "endpoint only: a fixed port on 127.0.0.1 (default 0: random)."),
+       ("name", "a label for status and the log."),
+       ("keep", "true: never deleted automatically."),
+       ("ttl_s", "seconds it lives after its last use or its last sample (default 600)."),
+   ],
+   example={"action": "open", "kind": "values", "transport": "endpoint", "clock": "sender", "name": "camera"},
+   mistakes=[
+       "A file's times on its own clock need transport.sync (or sync rows), or clock epoch true when they are wall times.",
+       "An FFmpeg input counts as starting a program (exe). FFmpeg's -re may send the first half second at once: "
+       "frames stamped on arrival then bunch up at the start.",
+       "The token is shown here and in status only: it is never logged. Each feed has its own.",
+   ],
+   related=["feeds.protocol", "feed.status", "feed.close", "security"])
+
+_t("feed.status", "A feed's counts, clock mapping (method, error_ms, drift, jitter), caps and endpoint; without id, every feed",
+   options=[("id", "a feed's capture_id; \"\" lists all feeds and the open endpoints with the default caps.")],
+   example={"action": "status", "id": FEED},
+   mistakes=[
+       "clock.error_ms is what a mapped time may be off by: a difference between a feed and a capture smaller than "
+       "that is not a finding.",
+       "received.rate_limited and limit_hit say samples were refused: raise limits or send less often.",
+   ],
+   related=["feed.sample", "feeds.protocol", "compare_feeds"])
+
+_t("feed.sample", "The latest samples of a feed, on the wall clock (frames as small pictures)",
+   options=[("id", "required: the feed's capture_id."), ("last", "how many, 1 to 200 (default 5).")],
+   example={"action": "sample", "id": FEED, "last": 3},
+   mistakes=["A peek, not an analysis: compare_feeds, keyframes and track_motion work on the whole feed."],
+   related=["feed.status", "feed"])
+
+_t("feed.close", "Stops a feed (listener, FFmpeg input) and keeps its samples; a frames feed becomes a video capture",
+   options=[("id", "required: the feed's capture_id.")],
+   example={"action": "close", "id": FEED},
+   mistakes=[
+       "Video tools refuse a frames feed until it is closed: closing makes the video under the same capture_id.",
+       "Closing does not delete: manage(action=\"release\") does, or the time to live.",
+   ],
+   related=["feed.open", "video_frame", "analyze_video"])
+
+_t("compare_feeds", "Lines two streams up on the shared clock and reports how they differ over time: bias, lag, rms, worst moments",
+   """Two series (a values feed, a tracked screen position, frame-to-frame change of a video) give a
+   residual series b - a on a common time grid, its summary and the lag at which they match best
+   (normalised cross-correlation; positive = b later). Two event streams (an events feed, the onsets of
+   change in a video) are matched one to one. Facts, no verdict: neither stream is taken as right. Each
+   stream's clock-mapping error is stated, and a difference the mapping alone could make is labelled
+   within_clock_error.""",
+   options=[
+       ("a", "the first stream: {\"feed\": id, \"field\"} (values) | {\"feed\": id, \"event\"} (events; all without "
+             "event) | {\"track\": {\"capture_id\", \"window\"}, \"field\": \"x\" | \"y\" | \"along\"} (a track_motion window) | "
+             "{\"changes\": {\"capture_id\", \"region\"}} | {\"frames\": capture_id, \"region\"}."),
+       ("b", "the second stream, the same way. Series go with series, events with events."),
+       ("options", "{\"scale\", \"offset\" (b * scale + offset, e.g. app units to px), \"fit\": \"none\" | \"offset\" "
+                   "| \"linear\", \"max_lag_ms\": 500, \"step_ms\", \"worst\": 5, \"max_gap_ms\": 500 (events), "
+                   "\"span\": [from, to] wall times}."),
+       ("plot", "true: a small PNG of both streams and the residual."),
+   ],
+   example={"a": {"feed": FEED, "field": "x"}, "b": {"feed": FEED_B, "field": "x"}, "options": {"max_lag_ms": 200}},
+   mistakes=[
+       "Different units (app units against px) give a large bias: pass scale and offset, or fit \"linear\".",
+       "A lag on a signal that never changes direction is poorly defined: lag_correlation says how clear the match is.",
+       "A residual or lag inside clock_mapping_error_ms.combined says nothing about either stream.",
+   ],
+   related=["feed", "track_motion", "feeds.protocol", "analyze_video"])
+
+_t("feeds.protocol", "How a program sends samples to a feed endpoint: TCP JSON lines or HTTP POST, with sender examples",
+   """Open the feed first (feed action open, transport "endpoint"): it returns port and token. One JSON
+   object a line. TCP: the first line is {"feed": capture_id, "token": ...}; the endpoint answers
+   {"ok": true, ...}, then pongs and refusals. HTTP: POST /feed/<capture_id> with header X-Feed-Token
+   (or the hello as the body's first line); the body holds sample lines or one JSON array; the answer
+   says accepted, refused and pongs. Samples: values {"t", "x": 1.5, ...} (numbers), events {"t",
+   "name", ...any fields}. "t" is the sender's own time (seconds; clock unit "ms" for milliseconds),
+   needed with clock "sender". Clock sync, either: {"sync": {"t", "wall"}} with the local wall clock
+   read at the same moment, or a ping {"ping": n, "t"}, answered {"pong": n, "wall"}, then sent back as
+   {"pong": n, "t": time it came back}. Binary: a descriptor line {"frame": {"t", "format": "png" |
+   "jpeg" | "bgr24" | "rgb24" | "rgba" | "bgra" | "gray8", "width", "height", "bytes": N}} or
+   {"audio": {"t", "rate", "channels", "format": "s16le" | "f32le", "bytes": N}}, then exactly N bytes.
+   Only 127.0.0.1 listens. A browser page may post from a loopback origin (localhost, 127.0.0.1, [::1])
+   or from a file (origin null); the token is needed either way.""",
+   verbatim="""
+Python, TCP JSON lines (clock {"mode": "sender", "epoch": true}):
+  import json, socket, time
+  PORT, FEED, TOKEN = 50123, "c_...", "..."            # from feed(action="open")
+  s = socket.create_connection(("127.0.0.1", PORT))
+  send = lambda o: s.sendall((json.dumps(o) + "\\n").encode())
+  send({"feed": FEED, "token": TOKEN})
+  print(s.makefile().readline())                       # {"ok": true, ...}
+  for i in range(600):                                 # ten seconds at 60 a second
+      send({"t": time.time(), "x": 100 + i})
+      time.sleep(1 / 60)
+  s.close()
+
+A web page, fetch POST of an element's position each animation frame (clock {"mode": "sender",
+"unit": "ms", "epoch": true}; CSS px: compare_feeds options.scale = devicePixelRatio):
+  <script>
+  const URL = "http://127.0.0.1:PORT/feed/FEED", TOKEN = "...";
+  const box = document.getElementById("box");
+  let batch = [];
+  function tick() {
+    const r = box.getBoundingClientRect();
+    batch.push({t: performance.timeOrigin + performance.now(), x: r.x + r.width / 2, y: r.y + r.height / 2});
+    if (batch.length >= 6) {                           // about ten requests a second at 60 fps
+      fetch(URL, {method: "POST", headers: {"X-Feed-Token": TOKEN}, body: JSON.stringify(batch)});
+      batch = [];
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+  </script>
+
+curl, one event (clock "arrival"):
+  curl -X POST http://127.0.0.1:PORT/feed/FEED -H "X-Feed-Token: TOKEN" -d '{"name": "level_loaded"}'
+""",
+   example=("feed", {"action": "open", "kind": "events", "transport": "endpoint", "clock": "arrival"}),
+   mistakes=[
+       "No token, a wrong one, or another feed's: refused and logged (TCP: an error line, then the socket closes; "
+       "HTTP: 401).",
+       "A page served from another host name is refused, token or not: serve it from localhost or open it as a file.",
+       "Binary data with the wrong byte count throws the stream out of step: \"bytes\" must be exact.",
+       "Over a cap: the reply says which one (limits.rate, bytes_per_s, total_bytes, duration_s).",
+   ],
+   related=["feed.open", "feed.status", "compare_feeds", "security"])
+
 _t("help", "Explains a tool, one of its actions or a workflow: options, defaults, a worked example and common mistakes",
    """help() lists the topics. A topic is a tool ("recording"), a tool and an action
    ("recording.start", "pins.grid"), a workflow ("workflows.coarse_to_fine") or a subject ("image", "out",
@@ -1343,11 +1510,11 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                    'tokens': 54,
                    'scale': 0.25,
                    'to_native': {'factor': [4.0, 4.0], 'offset': [0, 0]}}},
- 'keyframes': {'keyframe': {'time_base': 'mark', 'video_s': 0.493, 'inside_clip': True},
-               'frame': 1,
-               'frame_video_ms': 283.4,
+ 'keyframes': {'keyframe': {'time_base': 'mark', 'video_s': 0.494, 'inside_clip': True},
+               'frame': 0,
+               'frame_video_ms': 0.0,
                'tokens': 898},
- 'hooks': {'capture_id': 'c_48defb89',
+ 'hooks': {'capture_id': 'c_9b888eb8',
            'shots_taken': 2,
            'all_presented': True,
            'shots': [{'label': 'list', 'evidence': 'confirmed_unchanged', 'presented': True}],
@@ -1359,6 +1526,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
  'security': {'policy': {'capabilities': {'shell_hooks': False,
                                           'http_hooks': False,
                                           'any_path': False,
+                                          'feeds': False,
                                           'exe': True,
                                           'js': True,
                                           'keys': True,
@@ -1366,7 +1534,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                                           'save': True}}},
  'troubleshooting': {'features': {'ffmpeg': {'available': True}, 'browser': {'available': True}},
                      'log': {'recent': []}},
- 'list_windows': {'windows': [{'handle': 524932,
+ 'list_windows': {'windows': [{'handle': 20709950,
                                'title': 'Help demo',
                                'process': 'chrome.exe',
                                'rect': [-1020, 620, 960, 680],
@@ -1399,14 +1567,14 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
  'manage': {'closed': [{'launch_id': 'l_806f9c',
                         'closed': True,
                         'windows_asked_to_close': 1,
-                        'forced': True,
+                        'forced': False,
                         'profile_deleted': True}]},
  'manage.close': {'closed': [{'launch_id': 'l_806f9c',
                               'closed': True,
                               'windows_asked_to_close': 1,
                               'forced': False,
                               'profile_deleted': True}]},
- 'manage.release': {'released': ['c_760dd522', 'c_bb47d9be']},
+ 'manage.release': {'released': ['c_30f31cea', 'c_21ee1392']},
  'manage.keep': {'capture_id': 'c_ad0de1f1', 'keep': True, 'expires_in_s': None},
  'status': {'features': {'capture': {'using': 'wgc'}, 'ffmpeg': {'available': True}},
             'tokens': {'formula': 'width x height / 750, after a side over 1568 px is scaled down'}},
@@ -1563,7 +1731,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
  'compare_screenshots.before_after': {'difference': {'identical': True, 'ssim': 1.0, 'changed_share': 0.0},
                                       'images': [{'what': 'size of the difference on a dim copy of a: blue small, '
                                                           'red = 0 of 255; white boxes are the changed regions',
-                                                  'path': '.../compare_04539612012_heatmap.png',
+                                                  'path': '.../compare_04562906012_heatmap.png',
                                                   'size': [960, 680],
                                                   'tokens': 870}]},
  'compare_screenshots.reference': {'alignment': {'method': 'phase correlation',
@@ -1571,7 +1739,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                                                  'reference_scale': 1.0},
                                    'difference': {'ssim': 1.0, 'changed_share': 0.0},
                                    'images': [{'what': 'b at 50% opacity over a, after alignment',
-                                               'path': '.../compare_04539784014_overlay.png',
+                                               'path': '.../compare_04563022014_overlay.png',
                                                'size': [960, 680],
                                                'tokens': 870}]},
  'screenshot_sequence': {'sequence_id': 'c_74066dff',
@@ -1588,7 +1756,7 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
  'screenshot_sequence.shot': {'label': 'detail',
                               'presented': True,
                               'evidence': 'changed',
-                              'wait_ms': 81.7,
+                              'wait_ms': 80.2,
                               'size': [960, 649],
                               'tokens': 830,
                               'use': {'capture_id': 'c_74066dff', 'shot': 'detail'},
@@ -1597,57 +1765,57 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                              'all_presented': True,
                              'shots': [{'label': 'list', 'evidence': 'not_waited'}],
                              'sheet': {'size': [968, 1340], 'tokens': 1729}},
- 'screenshot_batch': {'capture_id': 'c_59bab843',
+ 'screenshot_batch': {'capture_id': 'c_d4e5e175',
                       'shots_taken': 4,
                       'all_presented': True,
                       'identical_shots': [],
-                      'shots': [{'label': 'list', 'evidence': 'changed', 'wait_ms': 80.6}],
+                      'shots': [{'label': 'list', 'evidence': 'changed', 'wait_ms': 80.3}],
                       'sheet': {'size': [1028, 728], 'tokens': 997}},
- 'screenshot_batch.steps': {'capture_id': 'c_05a7cfe5',
+ 'screenshot_batch.steps': {'capture_id': 'c_9d4c3488',
                             'shots_taken': 4,
                             'all_presented': True,
                             'identical_shots': [],
-                            'shots': [{'label': 'list', 'evidence': 'confirmed_unchanged', 'wait_ms': 80.1}],
+                            'shots': [{'label': 'list', 'evidence': 'confirmed_unchanged', 'wait_ms': 81.1}],
                             'sheet': {'size': [1028, 728], 'tokens': 997}},
  'screenshot_batch.camera': {'shots_taken': 4,
                              'framing': {'fov_deg': 35.0, 'distance': 6.336},
                              'shots': [{'label': 'turn_000', 'evidence': 'changed'}],
                              'sheet': {'size': [612, 342], 'tokens': 279}},
- 'screenshot_batch.timed': {'capture_id': 'c_c7c99acb',
-                            'video_capture_id': 'c_c7c99acb',
+ 'screenshot_batch.timed': {'capture_id': 'c_cd715415',
+                            'video_capture_id': 'c_cd715415',
                             'start': {'source': "returned by the start hook (the app's own clock reading)",
                                       'uncertainty_ms': 0.0},
-                            'recorded': {'fps_active': 64.0},
-                            'max_abs_frame_minus_asked_ms': 4.95,
+                            'recorded': {'fps_active': 64.1},
+                            'max_abs_frame_minus_asked_ms': 7.71,
                             'shots': [{'label': 't_0.1s'}],
                             'sheet': {'tokens': 1998}},
  'record_video': {'capture_id': 'c_dc0f4feb',
-                  'frames': 25,
-                  'duration_s': 0.888,
+                  'frames': 32,
+                  'duration_s': 1.063,
                   'size': [960, 680],
                   'marks': {},
                   'expires_in_s': 600.0,
-                  'capture_health': {'fps_active': 37.18, 'idle_share': 0.333}},
+                  'capture_health': {'fps_active': 37.42, 'idle_share': 0.271}},
  'recording': {'recording_id': 'r_1', 'fps': 60.0, 'display_refresh_hz': 60, 'backend': 'wgc'},
  'recording.start': {'recording_id': 'r_1', 'fps': 60.0, 'display_refresh_hz': 60, 'backend': 'wgc'},
  'recording.stop': {'capture_id': 'c_dc0f4feb',
-                    'frames': 69,
-                    'duration_s': 1.183,
+                    'frames': 68,
+                    'duration_s': 1.146,
                     'size': [960, 680],
                     'marks': {},
                     'expires_in_s': 600.0,
-                    'capture_health': {'fps_active': 63.55, 'idle_share': 0.109}},
+                    'capture_health': {'fps_active': 64.13, 'idle_share': 0.102}},
  'recording.buffer_start': {'buffer_id': 'b_1', 'fps': 60.0, 'seconds': 10.0},
  'recording.buffer_save': {'capture_id': 'c_dc0f4feb',
-                           'frames': 76,
-                           'duration_s': 1.208,
+                           'frames': 72,
+                           'duration_s': 1.125,
                            'size': [960, 680],
                            'marks': {},
                            'expires_in_s': 600.0,
-                           'capture_health': {'fps_active': 62.07, 'idle_share': 0.0}},
- 'recording.mark': {'mark': 'open', 'wall': '2026-01-15T23:35:53.782+00:00'},
+                           'capture_health': {'fps_active': 63.11, 'idle_share': 0.0}},
+ 'recording.mark': {'mark': 'open', 'wall': '2026-01-15T03:22:54.625+00:00'},
  'recording.key': {'mark': 'jump',
-                   'wall': '2026-01-15T23:35:53.784+00:00',
+                   'wall': '2026-01-15T03:22:54.626+00:00',
                    'key': 'space',
                    'note': "posted to the window's message queue; check the recording to confirm the app reacted"},
  'import_video': {'capture_id': 'c_dc0f4feb',
@@ -1655,62 +1823,62 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                   'duration_s': 4.983,
                   'size': [640, 480],
                   'source': {'kind': 'file'}},
- 'video_frame': {'frame': 119,
+ 'video_frame': {'frame': 122,
                  'frame_video_ms': 2491.7,
                  'tokens': 898,
                  'keyframe': {'inside_clip': True},
                  'region': {'px': [643, 442, 173, 61], 'share_of_frame': 0.016}},
  'analyze_video': {'windows': [{'verdict': 'found',
-                                'reason': 'motion at f1 (650.0 ms, +156.4 ms from the keyframe, lasting 1341.7 ms '
-                                          '/ 87 frames)',
+                                'reason': 'motion at f1 (600.0 ms, +104.5 ms from the keyframe, lasting 1387.5 ms '
+                                          '/ 90 frames)',
                                 'event': {'kind': 'motion',
-                                          'onset_video_ms': 650.0,
-                                          'offset_from_keyframe_ms': 156.4,
+                                          'onset_video_ms': 600.0,
+                                          'offset_from_keyframe_ms': 104.5,
                                           'onset_uncertainty_ms': 16.7,
-                                          'duration_ms': 1341.7},
-                                'filmstrip': {'path': '.../strip_1_open_704559306.png'}}]},
+                                          'duration_ms': 1387.5},
+                                'filmstrip': {'path': '.../strip_1_open_804579413.png'}}]},
  'analyze_video.windows': {'windows': [{'verdict': 'found',
-                                        'reason': 'motion at f1 (650.0 ms, +156.4 ms from the keyframe, lasting '
-                                                  '1341.7 ms / 87 frames)',
+                                        'reason': 'motion at f1 (600.0 ms, +104.5 ms from the keyframe, lasting '
+                                                  '1387.5 ms / 90 frames)',
                                         'event': {'kind': 'motion',
-                                                  'onset_video_ms': 650.0,
-                                                  'offset_from_keyframe_ms': 156.4,
+                                                  'onset_video_ms': 600.0,
+                                                  'offset_from_keyframe_ms': 104.5,
                                                   'onset_uncertainty_ms': 16.7,
-                                                  'duration_ms': 1341.7},
-                                        'filmstrip': {'path': '.../strip_1_open_704560365.png'}}]},
+                                                  'duration_ms': 1387.5},
+                                        'filmstrip': {'path': '.../strip_1_open_804580126.png'}}]},
  'analyze_video.order': {'result': 'pass',
                          'gap_ms': 75.0,
                          'gap_uncertainty_ms': 29.2,
                          'marginal': False,
-                         'statement': 'A at f1 (650.0 ms), B at f6 (725.0 ms): B is +75.0 ms (+5 frames) after A; '
+                         'statement': 'A at f1 (600.0 ms), B at f6 (675.0 ms): B is +75.0 ms (+5 frames) after A; '
                                       'required 0 to 500 ms: PASS'},
  'compare_videos': {'windows': [{'difference': {'verdicts': ['found', 'found'],
-                                                'onset_ms': [156.4, 135.1],
-                                                'onset_shift_ms': -21.3,
+                                                'onset_ms': [104.5, 122.6],
+                                                'onset_shift_ms': 18.1,
                                                 'shift_uncertainty_ms': 33.4,
-                                                'summary': 'in B the event starts -21.3 ms relative to A (±33.4 '
+                                                'summary': 'in B the event starts +18.1 ms relative to A (±33.4 '
                                                            'ms); within timing uncertainty'}}]},
  'track_motion': {'verdict': 'tracked',
-                  'track': {'displacement_px': [-144.0, 0.02]},
-                  'motion': {'max_speed_px_s': 3421.5},
+                  'track': {'displacement_px': [-104.54, -0.05]},
+                  'motion': {'max_speed_px_s': 3376.5},
                   'spring': {'natural_frequency_hz': 2.2,
                              'damping_ratio': 0.25,
                              'regime': 'under-damped',
                              'overshoots': 3,
-                             'settle_time_ms': 1329.2,
+                             'settle_time_ms': 1358.4,
                              'fit_quality': 'good'}},
  'motion_image': {'verdict': 'ok',
                   'kind': 'kymograph',
-                  'size': [542, 305],
-                  'tokens': 220,
-                  'ms_per_row': 5.171,
+                  'size': [542, 314],
+                  'tokens': 226,
+                  'ms_per_row': 5.169,
                   'how_to_read': 'each row is one moment, top = start of the window. A thing moving along the line '
                                  'draws a slanted streak (steeper = slower), a still thing a vertica...'},
  'motion_image.kymograph': {'verdict': 'ok',
                             'kind': 'kymograph',
-                            'size': [542, 305],
-                            'tokens': 220,
-                            'ms_per_row': 5.171,
+                            'size': [542, 314],
+                            'tokens': 226,
+                            'ms_per_row': 5.169,
                             'how_to_read': 'each row is one moment, top = start of the window. A thing moving '
                                            'along the line draws a slanted streak (steeper = slower), a still '
                                            'thing a vertica...'},
@@ -1718,14 +1886,54 @@ RESULTS: dict[str, dict] = {'target': {'capture_id': 'c_ad0de1f1',
                         'kind': 'onion',
                         'size': [465, 560],
                         'tokens': 347,
-                        'frames': [1, 7, 12, 18, 23, 29]}}
+                        'frames': [1, 7, 13, 20, 26, 32]},
+ 'feed': {'capture_id': 'c_f3ed0a11',
+          'kind': 'values',
+          'state': 'open',
+          'transport': {'type': 'endpoint'},
+          'clock': {'mode': 'sender', 'method': 'none'},
+          'limits': {'rate': 2000},
+          'endpoint': {'host': '127.0.0.1'}},
+ 'feed.open': {'capture_id': 'c_f3ed0a11',
+               'kind': 'values',
+               'state': 'open',
+               'transport': {'type': 'endpoint'},
+               'clock': {'mode': 'sender', 'method': 'none'},
+               'limits': {'rate': 2000},
+               'endpoint': {'host': '127.0.0.1'}},
+ 'feed.status': {'capture_id': 'c_f3ed0a11',
+                 'kind': 'values',
+                 'state': 'closed',
+                 'samples': 720,
+                 'clock': {'mode': 'sender', 'method': 'epoch', 'error_ms': 0.15}},
+ 'feed.sample': {'of': 720,
+                 'samples': [{'wall': '2026-01-15T03:22:53.313+00:00',
+                              't_ms': 5975.0,
+                              'sender_t': 1796804573.314,
+                              'x': 252.123}]},
+ 'feed.close': {'capture_id': 'c_f3ed0a11',
+                'state': 'closed',
+                'samples': 720,
+                'closed': {'reason': 'file read whole'}},
+ 'compare_feeds': {'type': 'series',
+                   'summary': {'lag_ms': 40.0,
+                               'lag_correlation': 1.0,
+                               'rms': 13.753,
+                               'lag_within_clock_error': False},
+                   'clock_mapping_error_ms': {'combined': 0.212},
+                   'worst': [{'t_ms': 5683.4}]},
+ 'feeds.protocol': {'kind': 'events',
+                    'state': 'open',
+                    'transport': {'type': 'endpoint'},
+                    'clock': {'mode': 'arrival'},
+                    'endpoint': {'host': '127.0.0.1'}}}
 # --- /RESULTS ---
 
 
 # ------------------------------------------------------------------ reading the topics
 
 GROUPS = (("Subjects", lambda n: n in ("target", "image", "out", "keyframes", "hooks", "coordinates", "security",
-                                       "troubleshooting")),
+                                       "troubleshooting") or n.startswith("feeds.")),
           ("Workflows", lambda n: n.startswith("workflows.")))
 
 
@@ -1799,6 +2007,8 @@ def render(topic: str = "") -> str:
     out = [f"{name}: {t['summary']}"]
     if t["about"]:
         out += ["", t["about"]]
+    if t.get("verbatim"):
+        out += ["", t["verbatim"]]
     kids = children(name)
     if t["options"]:
         out += ["", "Options" + (" (shared; each action lists its own below)" if kids else "")]

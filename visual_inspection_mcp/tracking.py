@@ -134,14 +134,38 @@ def _trace_to_clip(clip: Clip, tr: dict, spec: dict, app: dict | None) -> np.nda
     raise UsageError('trace.clock must be "video", "wall", "app" or "frame"')
 
 
-def _trace(clip: Clip, tspec: dict, app, t, x, y, ok, idx):
-    if not isinstance(tspec, dict) or not tspec.get("path"):
-        raise UsageError('trace needs {"path": file}: JSON lines or a JSON list, one row per app frame')
+def _trace_from_feed(clip: Clip, tspec: dict) -> tuple[dict, np.ndarray, dict]:
+    """A values feed as a trace: its samples are on the wall clock already, so they go straight onto the
+    clip's video time. Returns the trace, its video times and how well the two clocks agree."""
+    from .feeds.store import values_series
+    if not clip.has_wall:
+        raise ClipError(f"capture {clip.id} has no wall-clock times, so a feed cannot be placed on it")
+    xf, yf = tspec.get("x_field", "x"), tspec.get("y_field", "y")
+    s = values_series(str(tspec["feed"]), [xf])
     try:
-        tr = inputs.load_trace(tspec["path"], tspec)
-    except (KeyError, ValueError, TypeError, OSError) as e:
-        raise ClipError(f"trace: {e}") from e
-    tt = _trace_to_clip(clip, tr, tspec, app)
+        y = values_series(str(tspec["feed"]), [yf])[yf]
+    except ClipError:
+        y = np.zeros_like(s[xf])
+    good = np.isfinite(s["wall"]) & np.isfinite(s[xf])
+    y = np.where(np.isfinite(y), y, 0.0)
+    tr = {"t": s["wall"][good], "x": s[xf][good], "y": y[good], "rows": int(good.sum()), "time_field": "wall"}
+    return tr, tr["t"] - float(clip.t_wall[0]), {"feed": s["feed"], "clock": s["clock_method"],
+                                                 "clock_error_ms": s["clock_error_ms"]}
+
+
+def _trace(clip: Clip, tspec: dict, app, t, x, y, ok, idx):
+    if not isinstance(tspec, dict) or not (tspec.get("path") or tspec.get("feed")):
+        raise UsageError('trace needs {"path": file} (JSON lines or a JSON list, one row per app frame) or '
+                         '{"feed": id} (a values feed)')
+    feed = None
+    if tspec.get("feed"):
+        tr, tt, feed = _trace_from_feed(clip, tspec)
+    else:
+        try:
+            tr = inputs.load_trace(tspec["path"], tspec)
+        except (KeyError, ValueError, TypeError, OSError) as e:
+            raise ClipError(f"trace: {e}") from e
+        tt = _trace_to_clip(clip, tr, tspec, app)
     sc = tspec.get("scale", 1.0)
     sx, sy = validate.numbers(sc if isinstance(sc, (list, tuple)) else (sc, sc), "trace.scale", 2)
     ox, oy = validate.numbers(tspec.get("offset", (0.0, 0.0)), "trace.offset", 2)
@@ -157,6 +181,9 @@ def _trace(clip: Clip, tspec: dict, app, t, x, y, ok, idx):
                mapping={"rule": "screen px = app value * scale + offset", "scale": [float(sx), float(sy)],
                         "offset": [float(ox), float(oy)]},
                trace_span_video_ms=[round(float(tt[0]) * 1000, 1), round(float(tt[-1]) * 1000, 1)])
+    if feed:
+        res["feed"] = feed
+        res["clock_error_ms"] = feed["clock_error_ms"]
     if res.get("applicable"):
         r0, m0 = res.pop("_resid"), res.pop("_mask")
         gi = np.flatnonzero(m0)
