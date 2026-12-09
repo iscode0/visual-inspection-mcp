@@ -295,7 +295,9 @@ All settings are environment variables of the server, set where the client regis
 | `VISUAL_INSPECTION_KEEP_LEFTOVERS=1` | Programs that a killed server left running are not closed at the next start |
 | `VISUAL_INSPECTION_NO_WMI=1` | Starts programs as ordinary child processes, for machines that block process creation through WMI |
 
-**Data folder.** Captures, throwaway browser profiles, launch records and the log are kept in `%LOCALAPPDATA%\visual-inspection-mcp`, in the folders `clips`, `profiles`, `launches` and `logs`. Nothing is written into the package folder. `status` reports the paths under `folders`.
+**Data folder.** Captures, throwaway browser profiles, launch records and the log are kept in `%LOCALAPPDATA%\visual-inspection-mcp`, in the folders `clips`, `profiles`, `launches` and `logs`. Nothing is written into the package folder. `status` reports the real paths under `folders`.
+
+**Started by a packaged app.** When an MSIX-packaged MCP client starts the server, Windows redirects that app's `AppData` into the package's own folder, which other programs don't see under the same path. The data folder then defaults to `%USERPROFILE%\.visual-inspection-mcp`, and `status.folders.app_package` says so. `VISUAL_INSPECTION_DATA_DIR` still overrides it.
 
 ## Security and trust
 
@@ -315,7 +317,7 @@ All settings are environment variables of the server, set where the client regis
 | Move, restore or hide a window | `list_windows(action=...)`, viewport sizes | On | Deny the tool in the client |
 
 - **The switches** take capability names separated by commas (`shell_hooks`, `http_hooks`, `any_path`, `exe`, `js`, `keys`, `devtools`, `save`) or `all`. `DENY` wins over `ALLOW`. A refused call says which switch applies, and `status` lists the settings in force under `policy`.
-- **Allowed folders** are the folder the server was started in, the captures folder, and the folders in `VISUAL_INSPECTION_PATHS`.
+- **Allowed folders** are the folder the server was started in, the captures folder, and the folders in `VISUAL_INSPECTION_PATHS`. No client's own folder is allowed by default: a screenshot saved by another tool is wherever that tool's client keeps its files, so add that folder (`VISUAL_INSPECTION_PATHS=C:\path\to\folder`, then restart the server) to inspect it.
 - **Hooks are off by default** because a hook is a command inside a nested argument, where an approval prompt is easy to skim past. `launch(exe=...)` stays on because starting a program is what `launch` is for. It is still command execution, so deny `exe` if the client shouldn't have it.
 - **The DevTools port.** A browser opened by `launch` listens for the DevTools protocol on `127.0.0.1`, on a port the browser picks, until it closes. The port has no password: any process of any user on the computer can drive that browser while it is open. Nothing outside the computer can reach it. `launch(devtools=false)` leaves it off for one launch and `VISUAL_INSPECTION_DENY=devtools` for all of them; page elements, `js` hooks and viewport checks then don't work.
 - **Nothing is uploaded.** Captures are PNG and video files in the data folder, deleted when they expire. The log holds window titles, paths and URLs.

@@ -51,6 +51,7 @@ Recording needs only step 1 plus FFmpeg. Also implement:
 | `process_tree`, `process_name`, `process_started`, `kill`, `pid_alive`, `close_windows_of` | Close what a launch started, and only that | `psutil` covers all of it portably; `pid_alive` already has a POSIX default |
 | `start_detached` | Start the helper that deletes expired captures after the server has gone | `subprocess.Popen(..., start_new_session=True)` |
 | `browser_candidates` | Installed Chromium-family browsers | macOS: `/Applications/*.app/Contents/MacOS/*`, or `mdfind` by bundle id. Linux: nothing to do, `browsers.py` already searches the PATH |
+| `app_package` | Say when the server runs inside an application package that redirects its files, so the data folder can be put where every program finds it. Windows: an MSIX-packaged client, and whatever it starts, has its writes under `AppData` sent to the package's own folder; the backend makes a folder there and looks at its real path, because a child of a packaged app often has no package identity of its own | Optional: the default answers `None` (nothing is redirected). A sandboxed macOS app (a container under `~/Library/Containers`), or a Flatpak or Snap on Linux, is the same kind of thing: return a dict with `name`, `found_by` and `app_data` if the default data folder isn't one real place there |
 
 ### 4. Input and accessibility
 

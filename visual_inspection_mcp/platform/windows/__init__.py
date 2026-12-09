@@ -8,7 +8,7 @@ from __future__ import annotations
 from ... import config
 from ...errors import ClipError, MissingDependency
 from ..base import CaptureSession, Platform
-from . import browsers, gdigrab, process, uia, wgc, windows
+from . import browsers, gdigrab, package, process, uia, wgc, windows
 
 BACKENDS = {"wgc": wgc, "gdigrab": gdigrab}
 CAPTURE_ENV = config.name("CAPTURE")
@@ -17,6 +17,7 @@ CAPTURE_ENV = config.name("CAPTURE")
 class WindowsPlatform(Platform):
     name = "windows"
     supported = True
+    _package: list | None = None
 
     # ---- windows: finding and describing
     def list_windows(self, query=None):
@@ -201,6 +202,11 @@ class WindowsPlatform(Platform):
 
     def browser_candidates(self):
         return browsers.candidates()
+
+    def app_package(self):
+        if self._package is None:       # asked once: it cannot change while the process lives
+            self._package = [package.app_package()]
+        return self._package[0]
 
     # ---- what works here
     def features(self):

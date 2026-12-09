@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config
+from . import config, files
 from .errors import ClipError
 from .errors import UsageError
 from .ffmpeg import last_line, need_tool, passthrough_args, run_tool
@@ -194,23 +194,18 @@ class Clip:
     # ---- persistence
     def save(self) -> None:
         """Write the clip's record. Safe to call from several threads and beside another server's reads:
-        each file is written whole under a name of its own and then swapped in, and the frame table, which
+        each file is written whole under a name of its own and then swapped in (files.write_atomic), and the frame table, which
         never changes, is written once."""
         with self._save_lock:
             frames = self.folder / "frames.npy"
             if not getattr(self, "_frames_written", False) or not frames.exists():
-                tmp = self.folder / f"frames.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
-                with open(tmp, "wb") as fh:
-                    np.save(fh, np.stack([self.t_video, self.t_wall], 1))
-                _swap_in(tmp, frames)
+                files.write_atomic(frames, lambda fh: np.save(fh, np.stack([self.t_video, self.t_wall], 1)))
                 self._frames_written = True
             meta = {"id": self.id, "video": str(self.video), "owned_video": self.owned_video,
                     "width": self.width, "height": self.height, "source": self.source, "health": self.health,
                     "marks": self.marks, "states": self.states, "keep": self.keep, "ttl_s": self.ttl_s,
                     "created": self.created, "expires": self.expires}
-            tmp = self.folder / f"meta.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
-            tmp.write_text(json.dumps(meta), encoding="utf-8")
-            _swap_in(tmp, self.folder / "meta.json")
+            files.write_atomic(self.folder / "meta.json", json.dumps(meta))
             (self.folder / MARKER).unlink(missing_ok=True)
             self._written = (self.keep, self.expires)      # what this process last put on disk
 
@@ -283,20 +278,6 @@ class Clip:
             raise ClipError(f"FFmpeg gave {given} of the {asked if wanted is not None else self.n} frame(s) asked of clip "
                             f"{self.id} ({self.video.name})" + (f": {said}" if said else
                                                                 ": the file is shorter than its frame table, or unreadable"))
-
-
-def _swap_in(tmp: Path, dest: Path) -> None:
-    """os.replace that waits out a reader: on Windows the swap fails while another thread or server has
-    the destination open for the instant of a read."""
-    for k in range(40):
-        try:
-            os.replace(tmp, dest)
-            return
-        except PermissionError:
-            if k == 39:
-                Path(tmp).unlink(missing_ok=True)
-                raise
-            time.sleep(0.005 * (k + 1))
 
 
 def resolve_keyframe(clip: Clip, key: dict, app_events: dict | None = None) -> dict:

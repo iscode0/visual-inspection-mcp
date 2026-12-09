@@ -4,6 +4,9 @@
 
 - The intended install is now named: `pip install ".[recommended]"` (`[all]` still works). The README, `status` and the server instructions call the extra packages and programs "recommended" rather than "optional".
 - README: a clearer opening, badges and a use-cases list.
+- **Fixed: every `screenshot` failed with `WinError 17` ("cannot move the file to a different disk drive") when a packaged MCP client started the server.** An MSIX-packaged app, and whatever it starts, has its writes under `AppData` redirected to the package's own folder, which can be on another drive; Windows then refuses a rename inside the data folder by the path the program was given. Every file that is written whole and swapped in now goes through one helper (`files.py`): the temp file is made in the destination's own folder, a refused rename is repeated by the real paths (still atomic), and failing that the content is copied and flushed to disk.
+- **The data folder leaves `AppData` when the server runs inside a packaged app:** it defaults to `%USERPROFILE%\.visual-inspection-mcp`, one real place for every program. Captures that a packaged client's server kept before this change stay in the package's folder. `VISUAL_INSPECTION_DATA_DIR` still overrides the default. `status.folders` reports real paths, and `app_package` with a note when a package was detected. Detection is a new backend method, `app_package` (see `PORTING.md`).
+- A file path outside the allowed folders is refused with the exact setting that allows it (`VISUAL_INSPECTION_PATHS=<the file's folder>`) and a pointer to `help("security")`. No client's own folder is allowed by default.
 
 ## 0.1.0
 

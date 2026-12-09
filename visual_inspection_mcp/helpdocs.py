@@ -250,11 +250,15 @@ _t("security", "What a client can do through this server, what is off by default
    port of a launched browser (127.0.0.1 only), and saving a pins layout file. The owner changes these
    with VISUAL_INSPECTION_ALLOW and VISUAL_INSPECTION_DENY (shell_hooks, http_hooks, any_path, exe, js,
    keys, devtools, save). A refused call says which setting applies; status.policy lists what is in
-   force. An agent cannot change them: ask the user.""",
+   force. An agent cannot change them: ask the user.
+   To let file paths point into another folder, the owner sets VISUAL_INSPECTION_PATHS=<folder> (several
+   separated by ";" on Windows) where the client registers the server, and restarts it. No client's own
+   folder is allowed by default: a screenshot saved by another tool is wherever that tool's client keeps
+   its files, so add that folder, or copy the file into an allowed one.""",
    example=("status", {"errors": 0}),
    mistakes=[
-       "\"this server may only read files inside its allowed folders\": move the file there, or ask the user to "
-       "add the folder to VISUAL_INSPECTION_PATHS.",
+       "\"this server may only read files inside its allowed folders\": copy the file there, or ask the user to "
+       "set VISUAL_INSPECTION_PATHS=<the file's folder> in the server's environment and restart the server.",
        "pins(action=\"save\") writes a file in the user's project: ask the user first.",
        "launch(devtools=false) closes the port for one launch, and with it elements, js hooks and viewport checks.",
    ],

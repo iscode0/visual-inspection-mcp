@@ -47,7 +47,7 @@ import uuid
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from . import config
+from . import config, files
 
 ROOT = Path(__file__).resolve().parent.parent      # where the package is installed: "<TOOL>" in a redacted copy
 LOG_DIR = config.log_dir()
@@ -122,7 +122,7 @@ class _Rolling(RotatingFileHandler):
         base = self.baseFilename
         aside = f"{base}.{os.getpid()}.rolling"
         try:
-            os.replace(base, aside)
+            files.replace(base, aside, wait=False)
         except FileNotFoundError:
             return
         except OSError:
@@ -141,14 +141,14 @@ class _Rolling(RotatingFileHandler):
             for k in range(self.backupCount - 1, 0, -1):
                 src, dst = f"{base}.{k}", f"{base}.{k + 1}"
                 if os.path.exists(src):
-                    os.replace(src, dst)
+                    files.replace(src, dst, wait=False)
             if self.backupCount > 0:
-                os.replace(aside, f"{base}.1")
+                files.replace(aside, f"{base}.1", wait=False)
             else:
                 os.remove(aside)
         except OSError:
             try:        # a backup is held open: keep the lines by putting them back in front
-                os.replace(aside, f"{base}.1")
+                files.replace(aside, f"{base}.1", wait=False)
             except OSError:
                 pass
 

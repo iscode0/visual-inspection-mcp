@@ -299,6 +299,16 @@ class Platform:
         wherever the system records them. PATH and the user's setting are looked at by the caller."""
         raise self._no()
 
+    def app_package(self) -> dict | None:
+        """Whether the server runs inside an application package that redirects its files: on Windows an
+        MSIX / AppX packaged app (and whatever it starts) has its writes under the per-user AppData folders
+        sent to the package's own folder, so the usual data folder is not where it says it is. Returns
+        {"name": the package's name or None, "found_by": how it was told, "app_data": where those writes
+        really go}, or None when nothing is redirected, which is the answer of a system without such
+        packages. ``config.default_data_dir`` then picks a
+        folder that is one real place for every process; status.folders reports it."""
+        return None
+
     # ------------------------------------------------------------------ what works here
 
     def features(self) -> dict:

@@ -84,8 +84,10 @@ def _inside(p: Path, root: Path) -> bool:
 
 
 def path(value, purpose: str = "read") -> Path:
-    """A caller's file path, made absolute (relative paths start at the server's start folder), with ".."
-    and links resolved, and checked against the allowed folders unless any_path is on."""
+    """A caller's file path, made absolute (relative paths start at the server's start folder), with "..",
+    links and an app package's redirection resolved, and checked against the allowed folders unless any_path
+    is on. Both sides of the check are real paths (``roots`` resolves the folders the same way), so a folder
+    that has two names, as the data folder of a server inside a packaged app can, is one folder here."""
     if not isinstance(value, (str, os.PathLike)) or not str(value).strip():
         raise ClipError(f"a file path is needed to {purpose}, not {value!r}")
     try:
@@ -95,9 +97,11 @@ def path(value, purpose: str = "read") -> Path:
     if allowed("any_path") or any(_inside(p, r) for r in roots()):
         return p
     raise ClipError(f"this server may only {purpose} files inside its allowed folders ({', '.join(str(r) for r in roots())}); "
-                    f"{str(value)!r} is outside them. Whoever runs the server can add a folder to {PATHS_ENV}, or "
-                    f"allow every path by adding 'any_path' to {ALLOW_ENV}, in the server's environment "
-                    "(see \"Security and trust\" in the README)")
+                    f"{str(value)!r} is outside them. To allow its folder, whoever runs the server sets "
+                    f"{PATHS_ENV}={p.parent} in the server's environment (where the MCP client registers the "
+                    f"server; several folders are separated by {os.pathsep!r}) and restarts the server. Adding "
+                    f"'any_path' to {ALLOW_ENV} allows every path. An agent cannot change either: ask the user, or "
+                    'copy the file into an allowed folder. See help("security")')
 
 
 def state() -> dict:

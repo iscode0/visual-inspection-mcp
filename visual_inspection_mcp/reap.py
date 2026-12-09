@@ -30,8 +30,11 @@ def spawn(home: Path) -> bool:
     exe = Path(sys.executable)
     pyw = exe.with_name("pythonw.exe")                 # Windows: no console window
     from . import log as logs
-    # the log folder goes along as an argument: a detached start does not inherit this process's environment
-    cmd = [str(pyw if pyw.exists() else exe), "-m", "visual_inspection_mcp.reap", str(home), str(logs.LOG_DIR)]
+    # the log folder goes along as an argument: a detached start does not inherit this process's environment.
+    # Both go as real paths: a detached helper is outside an app package the server may be inside, and a
+    # folder the package redirects is somewhere else under the name the server knows it by.
+    cmd = [str(pyw if pyw.exists() else exe), "-m", "visual_inspection_mcp.reap",
+           os.path.realpath(home), os.path.realpath(logs.LOG_DIR)]
     try:
         return bool(plat.start_detached(cmd, str(root)))
     except Exception:

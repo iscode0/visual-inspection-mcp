@@ -25,7 +25,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import policy
+from . import files, policy
 from .clips import ClipError
 from .errors import UsageError
 
@@ -313,12 +313,9 @@ def save(marks: Marks, path, only: dict | None = None) -> dict:
         data["apps"] = [a for a in data["apps"] if _key(a) != _key(e)] + [row]
     if not p.parent.is_dir():
         raise ClipError(f"the folder {p.parent} does not exist")
-    tmp = p.with_name(f"{p.name}.{uuid.uuid4().hex[:8]}.tmp")      # written whole, then swapped in
     try:
-        tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-        os.replace(tmp, p)
+        files.write_atomic(p, json.dumps(data, indent=1))      # written whole, then swapped in
     except OSError as err:
-        tmp.unlink(missing_ok=True)
         raise ClipError(f"could not write {p}: {err}") from err
     return {"saved": str(p), "apps": [{"process": a["process"], "class": a["class"], "title": a.get("title"),
                                        "pins": len([n for n in a["pins"] if ":" not in n]), "regions": len(a["regions"]),

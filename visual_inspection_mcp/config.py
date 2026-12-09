@@ -18,6 +18,15 @@ Others are documented where they are used: _LOG (log.py), _ALLOW / _DENY / _PATH
 
 Default data folder: the folder "visual-inspection-mcp" under %LOCALAPPDATA% on Windows, under ~/Library/Application Support
 on macOS, and under $XDG_DATA_HOME (~/.local/share) elsewhere.
+
+Inside a packaged app (a server started by an MSIX-packaged MCP client on Windows) the default is
+"<home>/.visual-inspection-mcp" instead. Windows redirects such a process's writes under AppData into the
+package's own folder, which may be on another drive: the folder then has two paths, programs outside the
+package (a browser that was already running, the user's file manager, another client's server) do not find
+the files under the one the server reports, and a rename inside it can be refused. The home folder is not
+redirected, so it is one real place for every process. The package's folder was not chosen instead: it is
+deleted with the package, its path differs for each client and each machine, and only that client's
+processes are sure to reach it. VISUAL_INSPECTION_DATA_DIR overrides the default either way.
 """
 from __future__ import annotations
 
@@ -49,8 +58,20 @@ def flag(key: str) -> bool:
     return (env(key) or "").strip().lower() not in ("", "0", "false", "no", "off")
 
 
+def app_package() -> dict | None:
+    """The application package the server runs inside, when its files are redirected (see the module text
+    and Platform.app_package); None otherwise, and when the question cannot be asked."""
+    try:
+        from .platform import plat      # here, not at the top: the backend reads its settings from this module
+        return plat.app_package()
+    except Exception:
+        return None
+
+
 def default_data_dir() -> Path:
     if sys.platform == "win32":
+        if app_package():
+            return Path.home() / ("." + APP)
         base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
     elif sys.platform == "darwin":
         base = str(Path.home() / "Library" / "Application Support")
@@ -80,11 +101,39 @@ def launches_dir() -> Path:
     return data_dir() / "launches"
 
 
+def _real(p: Path) -> str:
+    """The path as the system really keeps it: links, short names and an app package's redirection resolved.
+    The part of it that does not exist yet is kept as given."""
+    try:
+        return os.path.realpath(p)
+    except (OSError, ValueError):
+        return str(p)
+
+
 def folders() -> dict:
-    """For status: where the server keeps its files, and the variables that move them."""
-    return {"data": str(data_dir()), "clips": str(clips_dir()), "profiles": str(profiles_dir()), "logs": str(log_dir()),
-            "env": f"{name('DATA_DIR')} moves all of them; {name('CLIPS_DIR')}, {name('PROFILES_DIR')} and "
-                   f"{name('LOG_DIR')} move one each"}
+    """For status: where the server keeps its files (the real paths), and the variables that move them.
+    ``given`` lists the folders whose configured path is another one, and ``app_package`` is there when
+    the server runs inside a package that redirects its files."""
+    asked = {"data": data_dir(), "clips": clips_dir(), "profiles": profiles_dir(), "logs": log_dir()}
+    out: dict = {k: _real(p) for k, p in asked.items()}
+    out["env"] = (f"{name('DATA_DIR')} moves all of them; {name('CLIPS_DIR')}, {name('PROFILES_DIR')} and "
+                  f"{name('LOG_DIR')} move one each")
+    given = {k: str(p) for k, p in asked.items() if os.path.normcase(os.path.abspath(p)) != os.path.normcase(out[k])}
+    if given:
+        out["given"] = {**given, "note": "these are the paths as configured; the system keeps the files at the paths "
+                                         "above (a link, or a folder that an app package redirects)"}
+    pkg = app_package()
+    if pkg:
+        default = not env("DATA_DIR")
+        out["app_package"] = {
+            **pkg,
+            "note": (f"the server runs inside a packaged app ({pkg.get('name') or 'name unknown'}): Windows redirects "
+                     "its writes under AppData into the package's own folder, so the usual data folder would not be "
+                     "where it says. "
+                     + (f"The data folder therefore defaults to {Path.home() / ('.' + APP)}, which is one real place "
+                        f"for every program; {name('DATA_DIR')} moves it." if default else
+                        f"{name('DATA_DIR')} is set and is used as given: keep it outside AppData."))}
+    return out
 
 
 def _positive(key: str, default: float, least: float) -> float:
